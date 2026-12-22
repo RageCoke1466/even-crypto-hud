@@ -101,6 +101,37 @@ function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
   </section>;
 }
 
+const demoAddress = 'www.coingecko.com/en/api/pricing';
+
+function DemoKeyGuide() {
+  const [copyStatus, setCopyStatus] = useState('');
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText('https://' + demoAddress);
+      setCopyStatus('Copied. Paste the link in your browser.');
+    } catch {
+      setCopyStatus('Copy the address manually or type it in your browser.');
+    }
+  }
+
+  return <details className="key-guide" onToggle={event => {
+    if (!event.currentTarget.open) setCopyStatus('');
+  }}>
+    <summary>How to get a free Demo key</summary>
+    <ol>
+      <li>Open this page in your browser. Choose the free <strong>Demo</strong> plan and sign in or create an account.
+        <div>
+          <span>{demoAddress}</span>
+          <button type="button" onClick={copyLink}>Copy link</button>
+        </div>
+        <p role="status">{copyStatus}</p>
+      </li>
+      <li>In the <strong>Developer Dashboard</strong>, open <strong>API Keys</strong> and select <strong>+ Add New Key</strong>.</li>
+      <li>Copy your key, return here and paste it above. Tap <strong>Save key</strong>. Keep your key private.</li>
+    </ol>
+  </details>;
+}
+
 function Phone(props: PhoneProps) {
   const {snapshot, page, watchlist, hasKey, failed, onKey} = props;
   const [settings, setSettings] = useState(false);
@@ -125,10 +156,11 @@ function Phone(props: PhoneProps) {
     }}>
       <label htmlFor="coingecko-key">CoinGecko Demo API key</label>
       <div>
-        <input id="coingecko-key" type="password" autoComplete="off" name="key" required
+        <input id="coingecko-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} name="key" required
           placeholder={hasKey ? 'Replace saved key' : 'Paste your key'} />
         <button type="submit">Save key</button>
       </div>
+      <DemoKeyGuide />
       {hasKey && <button type="button" data-action="clear" onClick={() => {onKey(''); setSettings(false);}}>Clear saved key</button>}
     </form>}
     <Watchlist {...props} />

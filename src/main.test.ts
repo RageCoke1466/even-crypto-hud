@@ -173,6 +173,60 @@ describe('phone UI shell', () => {
     expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
   });
 
+  it('guides a new user to a Demo key and hides the guide after saving', async () => {
+    await import('./main');
+    await flushAsyncWork();
+    const guide = document.querySelector<HTMLDetailsElement>('.key-form details');
+    expect(guide?.open).toBe(false);
+    await click('.key-form summary');
+    expect(guide?.open).toBe(true);
+    expect(guide?.textContent).toContain('Developer Dashboard');
+    expect(guide?.textContent).toContain('API Keys');
+    expect(guide?.textContent).toContain('+ Add New Key');
+    const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
+    expect(input.type).toBe('password');
+    input.value = '  sample-only  ';
+    await click('.key-form button[type="submit"]');
+    expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBe('sample-only');
+    expect(document.querySelector('.key-form')).toBeNull();
+    await click('.source');
+    expect(document.querySelector('.key-form details')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('#coingecko-key')!.value).toBe('');
+    expect(document.body.innerHTML).not.toContain('sample-only');
+  });
+
+  it('copies just the public signup link without submitting or clearing the entered key', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      await import('./main');
+      await flushAsyncWork();
+      const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
+      input.value = 'private-sample';
+      await click('.key-form summary');
+      expect(document.querySelector('.key-form details button')).toBeTruthy();
+      await click('.key-form details button');
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('https://www.coingecko.com/en/api/pricing');
+      expect(document.querySelector('.key-form details')?.textContent).toContain('Copied');
+      expect(input.value).toBe('private-sample');
+      expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a readable signup address when clipboard access is unavailable', async () => {
+    await import('./main');
+    await flushAsyncWork();
+    expect(document.querySelector('.key-form details button')).toBeTruthy();
+    await click('.key-form summary');
+    await click('.key-form details button');
+    const guide = document.querySelector('.key-form details')!;
+    expect(guide.textContent).toContain('coingecko.com/en/api/pricing');
+    expect(guide.textContent).toContain('manually');
+    expect(guide.textContent).not.toContain('Copied');
+  });
+
   it('pins by ID independently of order, unpins and falls back when removed', async () => {
     bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockResolvedValue('');

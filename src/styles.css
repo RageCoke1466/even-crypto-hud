@@ -69,6 +69,16 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .key-form div, .search { display: flex; align-items: center; gap: 10px; margin-top: 8px }
 .key-form input, .search { background: var(--soft); border-radius: 10px; padding-inline: 12px }
 .key-form button[type=submit] { padding: 0 14px; color: var(--bg); background: var(--accent) }
+.key-guide { color: var(--sub); margin-top: 4px }
+.key-guide summary { min-height: 44px; padding-block: 12px; cursor: pointer; color: var(--accent); font-weight: 550 }
+.key-guide ol { margin: 0; padding: 12px 14px 14px 32px; border-radius: 12px; background: var(--soft); line-height: 1.5 }
+.key-guide li + li { margin-top: 10px }
+.key-guide li::marker { color: var(--accent); font-weight: 600 }
+.key-guide strong { color: var(--ink); font-weight: 600 }
+.key-guide div { flex-wrap: wrap; justify-content: space-between; gap: 0 8px; font-size: 13px }
+.key-guide span { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all }
+.key-guide button { padding-inline: 10px; background: var(--bg) }
+.key-guide p { color: var(--accent); font-size: 13px }
 .section-title { height: 52px }
 h2 { font-size: 19px; letter-spacing: -.5px }
 .section-title button { text-align: right }
