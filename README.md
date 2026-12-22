@@ -24,7 +24,7 @@ Shows live crypto prices on Even glasses.
 
 - Node.js 20+
 - pnpm 10+
-- Even Realities App with Even Hub / Developer Center access
+- Even Realities App 2.2.10 or later with Even Hub / Developer Center access
 - Even G2 paired to the phone for hardware testing
 - CoinGecko Demo API key
 
