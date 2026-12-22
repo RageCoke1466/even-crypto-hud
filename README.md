@@ -101,6 +101,10 @@ Download `even-crypto.ehpk` from [GitHub Releases](https://github.com/RageCoke14
 
 To publish a new version, update `version` in both `package.json` and `app.json`, then merge the change to `main`. The release workflow checks the build, creates the `v<version>` tag and uploads the package.
 
+## Contributing
+
+Before submitting code or documentation, read the [contribution guide](CONTRIBUTING.md) and [Contributor License Agreement](CLA.md). Each external contributor signs on the pull request and retains ownership of their work. The agreement lets the project owner use and sublicense contributions for commercial and closed-source products, including Crypto HUD Pro.
+
 ## License
 
 The [Crypto HUD Noncommercial License 1.0](LICENSE) allows personal use, study, modification and redistribution for noncommercial purposes. If you share a copy, include the license, preserve applicable notices and identify any changes.
