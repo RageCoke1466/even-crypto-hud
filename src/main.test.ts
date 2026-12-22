@@ -162,15 +162,98 @@ describe('phone UI shell', () => {
     document.body.innerHTML = '<div id="app"></div>';
   });
 
-  it('provides key setup, search, watchlist sync and a live preview empty state', async () => {
+  it('shows the app logo, a settings gear and a setup shortcut instead of an inline key form', async () => {
     await import('./main');
     await flushAsyncWork();
     expect(document.querySelector('h1')?.textContent).toBe('Crypto HUD');
     expect(document.querySelector('#coin-search')).toBeTruthy();
     expect(document.querySelector('[data-action="refresh-watchlist"]')).toBeTruthy();
-    expect(document.querySelector('#coingecko-key')).toBeTruthy();
+    expect(document.querySelector<HTMLImageElement>('header h1 img')?.src).toContain('crypto-hud-logo.png');
+    expect(document.querySelector('header [aria-label="Settings"] svg')).toBeTruthy();
+    expect(document.querySelector('header')?.textContent).not.toContain('CoinGecko');
+    expect(document.querySelector('#coingecko-key')).toBeNull();
+    expect(document.querySelector('[data-action="setup-key"]')).toBeTruthy();
     expect(document.querySelectorAll('[data-role="watchlist-chip"]')).toHaveLength(0);
     expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
+  });
+
+  it('opens a separate settings screen and discards unsaved changes on return', async () => {
+    window.localStorage.setItem(keySlot, 'saved-secret');
+    await import('./main');
+    await flushAsyncWork();
+    await click('[aria-label="Settings"]');
+    const settings = document.querySelector('[aria-labelledby="settings-title"]');
+    expect(settings?.querySelector('h1')?.textContent).toBe('Settings');
+    expect(settings?.textContent).toContain('CoinGecko Demo');
+    expect(settings?.textContent).toContain('5 min');
+    expect(settings?.textContent).toContain('Saved');
+    expect(document.body.innerHTML).not.toContain('saved-secret');
+    const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
+    expect(input.value).toBe('');
+    input.value = 'discard-this';
+    await click('[aria-label="Back to watchlist"]');
+    expect(document.querySelector('.key-form')).toBeNull();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Settings');
+    expect(window.localStorage.getItem(keySlot)).toBe('saved-secret');
+    await click('[aria-label="Settings"]');
+    expect(document.querySelector<HTMLInputElement>('#coingecko-key')!.value).toBe('');
+  });
+
+  it('guides a new user to a Demo key and hides the guide after saving', async () => {
+    await import('./main');
+    await flushAsyncWork();
+    await click('[data-action="setup-key"]');
+    const guide = document.querySelector<HTMLDetailsElement>('.key-form details');
+    expect(guide?.open).toBe(false);
+    await click('.key-form summary');
+    expect(guide?.open).toBe(true);
+    expect(guide?.textContent).toContain('Developer Dashboard');
+    expect(guide?.textContent).toContain('API Keys');
+    expect(guide?.textContent).toContain('+ Add New Key');
+    const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
+    expect(input.type).toBe('password');
+    input.value = '  sample-only  ';
+    await click('.key-form button[type="submit"]');
+    expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBe('sample-only');
+    expect(document.querySelector('.key-form')).toBeNull();
+    await click('[aria-label="Settings"]');
+    expect(document.querySelector('.key-form details')).toBeTruthy();
+    expect(document.querySelector<HTMLInputElement>('#coingecko-key')!.value).toBe('');
+    expect(document.body.innerHTML).not.toContain('sample-only');
+  });
+
+  it('copies just the public signup link without submitting or clearing the entered key', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      await import('./main');
+      await flushAsyncWork();
+      await click('[aria-label="Settings"]');
+      const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
+      input.value = 'private-sample';
+      await click('.key-form summary');
+      expect(document.querySelector('.key-form details button')).toBeTruthy();
+      await click('.key-form details button');
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('https://www.coingecko.com/en/api/pricing');
+      expect(document.querySelector('.key-form details')?.textContent).toContain('Copied');
+      expect(input.value).toBe('private-sample');
+      expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a readable signup address when clipboard access is unavailable', async () => {
+    await import('./main');
+    await flushAsyncWork();
+    await click('[aria-label="Settings"]');
+    expect(document.querySelector('.key-form details button')).toBeTruthy();
+    await click('.key-form summary');
+    await click('.key-form details button');
+    const guide = document.querySelector('.key-form details')!;
+    expect(guide.textContent).toContain('coingecko.com/en/api/pricing');
+    expect(guide.textContent).toContain('manually');
+    expect(guide.textContent).not.toContain('Copied');
   });
 
   it('pins by ID independently of order, unpins and falls back when removed', async () => {
@@ -245,6 +328,12 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('DOGE');
     expect(document.querySelector('.secondary')?.textContent).toContain('XRP');
+    await click('[data-action="edit"]');
+    await click('[aria-label="Settings"]');
+    await click('[aria-label="Back to watchlist"]');
+    expect(document.querySelector('[data-action="edit"]')?.textContent).toBe('Done');
+    expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('DOGE');
+    expect(document.querySelector('.secondary')?.textContent).toContain('XRP');
     expect(priceState.requestedCoinIds).toHaveLength(count);
   });
 
@@ -255,10 +344,12 @@ describe('phone UI shell', () => {
     priceState.holdNextRequest = true;
     await import('./main');
     await flushAsyncWork();
-    document.querySelector<HTMLButtonElement>('.source')!.click();
+    document.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click();
     await flushAsyncWork();
     document.querySelector<HTMLButtonElement>('[data-action="clear"]')!.click();
     await flushAsyncWork();
+    expect(document.querySelector('[data-action="clear"]')).toBeNull();
+    await click('[aria-label="Back to watchlist"]');
     priceState.release!();
     await flushAsyncWork();
     expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
@@ -356,7 +447,7 @@ describe('phone UI shell', () => {
     });
     await import('./main');
     await flushAsyncWork();
-    await click('.source');
+    await click('[aria-label="Settings"]');
     await click('[data-action="clear"]');
     await connect();
     expect(window.localStorage.getItem(keySlot)).toBeNull();
@@ -442,6 +533,7 @@ describe('phone UI shell', () => {
 
     bridgeState.bridge.textContainerUpgrade.mockClear();
     priceState.nextError = new Error('CoinGecko rate limit reached');
+    await click('[aria-label="Settings"]');
     const apiKeyInput = document.querySelector<HTMLInputElement>('#coingecko-key');
     const form = document.querySelector<HTMLFormElement>('.key-form');
 

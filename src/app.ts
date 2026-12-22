@@ -8,6 +8,8 @@ import {
 import type { CryptoWatchlistSnapshot } from './prices/types';
 import type { WatchlistCoin } from './settings/watchlistStore';
 
+export const PRICE_REFRESH_MINUTES = 5;
+
 export interface CryptoAppState {
   message: string;
   hudText: HudText;
@@ -16,7 +18,7 @@ export interface CryptoAppState {
 
 export function buildMissingKeyState(): CryptoAppState {
   return {
-    message: 'Paste a CoinGecko Demo API key on the phone to start watchlist updates.',
+    message: 'Open Settings to add your CoinGecko Demo API key.',
     hudText: formatKeyRequiredHud(),
     shouldFetch: false,
   };

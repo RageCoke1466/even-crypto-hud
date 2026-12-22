@@ -12,7 +12,7 @@ const watchlist: WatchlistCoin[] = [
 describe('app state helpers', () => {
   it('uses onboarding state when the CoinGecko key is missing', () => {
     expect(buildMissingKeyState()).toEqual({
-      message: 'Paste a CoinGecko Demo API key on the phone to start watchlist updates.',
+      message: 'Open Settings to add your CoinGecko Demo API key.',
       hudText: {
         timestamp: '',
         rows: ['KEY REQUIRED', 'OPEN PHONE', '', ''],
