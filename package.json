@@ -1,11 +1,12 @@
 {
   "name": "even-crypto",
-  "version": "0.3.0",
+  "version": "0.3.3",
   "private": true,
-  "packageManager": "pnpm@10.34.3",
+  "packageManager": "pnpm@10.34.10",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 127.0.0.1",
+    "dev:lan": "vite --host 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "tsc && vite build",
@@ -26,7 +27,7 @@
     "jsdom": "^27.2.0",
     "playwright": "^1.60.0",
     "typescript": "^5.9.3",
-    "vite": "^7.3.1",
-    "vitest": "^4.0.15"
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
   }
 }
