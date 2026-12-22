@@ -1,3 +1,4 @@
+import { presentQuotes } from './quotes';
 import type { CryptoWatchlistSnapshot } from '../prices/types';
 import type { WatchlistCoin } from '../settings/watchlistStore';
 
@@ -12,12 +13,21 @@ export interface HudPageContext {
   totalPages: number;
 }
 
-export function formatHudSnapshot(snapshot: CryptoWatchlistSnapshot, page?: HudPageContext): HudText {
+export function formatHudSnapshot(
+  snapshot: CryptoWatchlistSnapshot,
+  page?: HudPageContext,
+  coins = snapshot.assets.map((asset) => asset.coin),
+): HudText {
   const localTime = formatLocalTime(snapshot.updatedAt);
 
   return {
     timestamp: hasMultiplePages(page) ? `LAST ${localTime} ${formatPageLabel(page)}` : `LAST UPDATED ${localTime}`,
-    rows: normalizeRows(snapshot.assets.map((asset) => formatPriceRow(asset.coin.symbol, asset.price))),
+    rows: normalizeRows(
+      presentQuotes(coins, snapshot.assets).map(
+        ({ symbol, price, change }) =>
+          symbol.slice(0, 8).padEnd(6) + price.padStart(7) + (change === '—' ? '' : ' ' + change),
+      ),
+    ),
     activityGauge: snapshot.marketActivity ? formatActivityGauge(snapshot.marketActivity.score) : '',
   };
 }
@@ -38,20 +48,6 @@ export function formatLoadingHud(coins: WatchlistCoin[], page?: HudPageContext):
   };
 }
 
-export function getHudActivityRowIndex(text: HudText): number {
-  if (!text.activityGauge) {
-    return -1;
-  }
-
-  for (let index = text.rows.length - 1; index >= 0; index -= 1) {
-    if (text.rows[index].trim()) {
-      return index;
-    }
-  }
-
-  return -1;
-}
-
 function formatActivityGauge(score: number): string {
   const tickCount = 7;
   const pointerIndex = Math.round((clamp(score, 0, 100) / 100) * (tickCount - 1));
@@ -60,29 +56,12 @@ function formatActivityGauge(score: number): string {
   return `QUIET \\${ticks}/ ACTIVE`;
 }
 
-export function formatUsd(value: number): string {
-  const isSubDollar = value < 1;
-  const minimumFractionDigits = isSubDollar ? 4 : 2;
-  const maximumFractionDigits = isSubDollar ? 8 : 2;
-
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits,
-    maximumFractionDigits,
-  }).format(value);
-}
-
 export function formatLocalTime(date: Date): string {
   return new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   }).format(date);
-}
-
-function formatPriceRow(symbol: string, price: number): string {
-  return `${symbol.padEnd(6)}${formatUsd(price).padStart(7)}`;
 }
 
 function normalizeRows(rows: string[]): HudText['rows'] {

@@ -26,6 +26,7 @@ const priceState = vi.hoisted(() => ({
   requestedCoinIds: [] as string[][],
   nextError: null as Error | null,
   holdNextRequest: false,
+  release: null as (() => void) | null,
 }));
 
 const marketActivityState = vi.hoisted(() => ({
@@ -65,7 +66,9 @@ vi.mock('./prices/coingeckoPriceSource', () => ({
 
       if (priceState.holdNextRequest) {
         priceState.holdNextRequest = false;
-        return new Promise(() => undefined);
+        await new Promise<void>((release) => {
+          priceState.release = release;
+        });
       }
 
       if (priceState.nextError) {
@@ -139,6 +142,7 @@ describe('phone UI shell', () => {
       return () => undefined;
     });
     priceState.requestedApiKeys = [];
+    priceState.release = null;
     priceState.requestedCoinIds = [];
     priceState.nextError = null;
     priceState.holdNextRequest = false;
@@ -191,7 +195,10 @@ describe('phone UI shell', () => {
     await click('pin', 'solana');
     expect(primary()).toContain('SOL');
     expect(JSON.parse(window.localStorage.getItem('even-crypto:watchlist')!)[2].pinned).toBe(true);
-    expect(bridgeState.bridge.setLocalStorage).toHaveBeenCalledWith('even-crypto:watchlist', window.localStorage.getItem('even-crypto:watchlist'));
+    expect(bridgeState.bridge.setLocalStorage).toHaveBeenCalledWith(
+      'even-crypto:watchlist',
+      window.localStorage.getItem('even-crypto:watchlist'),
+    );
     await click('pin', 'ethereum');
     expect(document.querySelectorAll('[data-action="pin"][aria-pressed="true"]')).toHaveLength(1);
     expect(primary()).toContain('ETH');
@@ -225,9 +232,10 @@ describe('phone UI shell', () => {
   it('restores a non-first pin and pages the preview without fetching again', async () => {
     bridgeState.hasBridge = true;
     const { DEFAULT_WATCHLIST } = await import('./settings/watchlistStore');
-    const saved = [...DEFAULT_WATCHLIST, {id:'dogecoin', name:'Dogecoin', symbol:'DOGE', pinned:true}];
+    const saved = [...DEFAULT_WATCHLIST, { id: 'dogecoin', name: 'Dogecoin', symbol: 'DOGE', pinned: true }];
     bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) =>
-      key === 'even-crypto:watchlist' ? JSON.stringify(saved) : 'test');
+      key === 'even-crypto:watchlist' ? JSON.stringify(saved) : 'test',
+    );
     await import('./main');
     await flushAsyncWork();
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('DOGE');
@@ -238,6 +246,24 @@ describe('phone UI shell', () => {
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('DOGE');
     expect(document.querySelector('.secondary')?.textContent).toContain('XRP');
     expect(priceState.requestedCoinIds).toHaveLength(count);
+  });
+
+  it('ignores old prices after the user clears the key during refresh', async () => {
+    const { DEFAULT_WATCHLIST } = await import('./settings/watchlistStore');
+    window.localStorage.setItem('even-crypto:watchlist', JSON.stringify(DEFAULT_WATCHLIST));
+    window.localStorage.setItem('even-crypto:coingecko-api-key', 'test');
+    priceState.holdNextRequest = true;
+    await import('./main');
+    await flushAsyncWork();
+    document.querySelector<HTMLButtonElement>('.source')!.click();
+    await flushAsyncWork();
+    document.querySelector<HTMLButtonElement>('[data-action="clear"]')!.click();
+    await flushAsyncWork();
+    priceState.release!();
+    await flushAsyncWork();
+    expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
+    expect(document.querySelector('[data-role="primary"]')).toBeNull();
+    expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
   });
 
   it('restores a saved CoinGecko key from Even App bridge storage after launch', async () => {
@@ -350,7 +376,9 @@ describe('phone UI shell', () => {
     ]);
     expect(priceState.requestedCoinIds).toContainEqual(['dogecoin', 'cardano']);
     expect(marketActivityState.requests).toBeGreaterThan(0);
-    expect(document.querySelector('[data-role="preview"] svg')?.getAttribute('aria-label')).toContain('Market activity 50');
+    expect(document.querySelector('[data-role="preview"] svg')?.getAttribute('aria-label')).toContain(
+      'Market activity 50',
+    );
   });
 
   it('reorders watchlist coins without refetching prices or market activity', async () => {
@@ -381,7 +409,9 @@ describe('phone UI shell', () => {
     document.querySelector<HTMLButtonElement>('[data-action="edit"]')!.click();
     await flushAsyncWork();
     document
-      .querySelector<HTMLButtonElement>('[data-role="watchlist-chip"][data-coin-id="bitcoin"] [data-action="move-coin-down"]')
+      .querySelector<HTMLButtonElement>(
+        '[data-role="watchlist-chip"][data-coin-id="bitcoin"] [data-action="move-coin-down"]',
+      )
       ?.click();
     await flushAsyncWork();
 
@@ -481,7 +511,9 @@ describe('phone UI shell', () => {
     document.querySelector<HTMLButtonElement>('[data-action="edit"]')!.click();
     await flushAsyncWork();
     document
-      .querySelector<HTMLButtonElement>('[data-role="watchlist-chip"][data-coin-id="solana"] [data-action="remove-coin"]')
+      .querySelector<HTMLButtonElement>(
+        '[data-role="watchlist-chip"][data-coin-id="solana"] [data-action="remove-coin"]',
+      )
       ?.click();
     await flushAsyncWork();
 
@@ -529,10 +561,11 @@ describe('phone UI shell', () => {
       .filter((update) => update.containerName === 'activityGauge')
       .at(-1);
 
-    expect(rebuiltPage.textObject?.find((container: { containerName?: string }) => container.containerName === 'row1'))
-      .toMatchObject({
-        content: 'BTC   $62,914.00',
-      });
+    expect(
+      rebuiltPage.textObject?.find((container: { containerName?: string }) => container.containerName === 'row1'),
+    ).toMatchObject({
+      content: 'BTC   $62,914.00',
+    });
     expect(row1Update?.content).toContain('BTC   $62,914.00');
     expect(activityGaugeUpdate?.content).toContain('QUIET \\---^---/ ACTIVE');
   });
@@ -579,7 +612,7 @@ describe('phone UI shell', () => {
       'cardano',
     ]);
     expect(firstPageActivityGauge).toMatchObject({
-      yPosition: 193,
+      yPosition: 39,
     });
     expect(latestFirstPageUpdate('timestamp')?.content).toMatch(/^LAST \d{2}:\d{2} P1\/2/);
     expect(latestFirstPageUpdate('row1')?.content).toContain('BTC   $62,914.00');
@@ -604,9 +637,15 @@ describe('phone UI shell', () => {
     expect(marketActivityState.requests).toBe(marketActivityRequestCount);
     expect(bridgeState.bridge.createStartUpPageContainer).not.toHaveBeenCalled();
     expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
-    expect(secondPageUpdates.find((update) => update.containerName === 'row1')?.content).toContain('BTC   $62,914.00');
-    expect(secondPageUpdates.find((update) => update.containerName === 'row2')?.content).toContain('DOGE    $1.00');
-    expect(secondPageUpdates.find((update) => update.containerName === 'row3')?.content).toContain('ADA     $1.00');
+    expect(secondPageUpdates.find((update) => update.containerName === 'row1')?.content).toContain(
+      'BTC   $62,914.00',
+    );
+    expect(secondPageUpdates.find((update) => update.containerName === 'row2')?.content).toContain(
+      'DOGE    $1.00',
+    );
+    expect(secondPageUpdates.find((update) => update.containerName === 'row3')?.content).toContain(
+      'ADA     $1.00',
+    );
     expect(secondPageUpdates.find((update) => update.containerName === 'row4')?.content).toBe(
       '                                ',
     );

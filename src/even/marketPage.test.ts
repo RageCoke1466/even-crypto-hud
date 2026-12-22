@@ -1,0 +1,124 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ImageRawDataUpdateResult, type EvenAppBridge } from '@evenrealities/even_hub_sdk';
+import { buildMarketPage, createDisplay, type MarketFrame } from './marketPage';
+import { formatKeyRequiredHud } from '../formatters/priceFormatter';
+
+const frame: MarketFrame = {
+  quotes: [
+    { symbol: 'SOL', price: '$172.40', change: '+4.8%' },
+    { symbol: 'BTC', price: '$67,412.30', change: '+2.4%' },
+  ],
+  score: 73,
+  label: '14:32   1/2',
+};
+const hud = formatKeyRequiredHud();
+
+function setup() {
+  vi.useFakeTimers();
+  const bridge = {
+    createStartUpPageContainer: vi.fn(async () => 0),
+    rebuildPageContainer: vi.fn(async () => true),
+    textContainerUpgrade: vi.fn(async (_update: unknown) => true),
+    updateImageRawData: vi.fn(async (_image: { containerName: string }) => ImageRawDataUpdateResult.success),
+  };
+  const draw = vi.fn(() => [137, 80, 78, 71]);
+  const display = createDisplay(bridge as unknown as EvenAppBridge, vi.fn(), draw);
+  return { display, bridge, draw };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe('G2 market display', () => {
+  it('allocates non-overlapping primary, secondary and wave regions and one input target', () => {
+    const page = buildMarketPage();
+    expect(page.containerTotalNum).toBe(5);
+    const images = page.imageObject!;
+    expect(images.map((i) => i.containerName)).toEqual(['primary', 'secondary', 'wave', 'timestamp']);
+    expect(page.textObject?.filter((t) => t.isEventCapture)).toMatchObject([{ content: '' }]);
+    expect(images[0].xPosition! + images[0].width!).toBeLessThanOrEqual(images[1].xPosition!);
+    expect(images[1].yPosition! + images[1].height!).toBeLessThanOrEqual(images[2].yPosition!);
+    for (const image of images) {
+      expect(image.width!).toBeLessThanOrEqual(288);
+      expect(image.height!).toBeLessThanOrEqual(144);
+      expect(image.xPosition! + image.width!).toBeLessThanOrEqual(576);
+      expect(image.yPosition! + image.height!).toBeLessThanOrEqual(288);
+    }
+  });
+
+  it('only redraws the side panel when paging and stops animation outside the foreground', async () => {
+    const { display, bridge } = setup();
+    await display.show(hud, frame);
+    const names = () => bridge.updateImageRawData.mock.calls.map(([image]) => image.containerName);
+    expect(names()).toEqual(['primary', 'secondary', 'wave', 'timestamp']);
+    bridge.updateImageRawData.mockClear();
+    await display.show(hud, { ...frame, label: '14:32   2/2', quotes: frame.quotes.slice(0, 1) });
+    expect(names()).toEqual(['secondary', 'timestamp']);
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(names().slice(2)).toEqual(['wave', 'wave']);
+    display.setActive(false);
+    const count = names().length;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(names()).toHaveLength(count);
+    display.setActive(true);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(names().length).toBeGreaterThan(count);
+    display.dispose();
+  });
+
+  it('serializes images, coalesces pages and clears the previous wave when activity is missing', async () => {
+    const { display, bridge, draw } = setup();
+    let resolve!: (value: ImageRawDataUpdateResult) => void;
+    const gate = new Promise<ImageRawDataUpdateResult>((accept) => {
+      resolve = accept;
+    });
+    bridge.updateImageRawData.mockImplementationOnce(() => gate);
+    const first = display.show(hud, frame);
+    await vi.advanceTimersByTimeAsync(800);
+    const second = display.show(hud, { ...frame, label: 'old' });
+    const last = display.show(hud, { ...frame, score: undefined, label: 'latest' });
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
+    resolve(ImageRawDataUpdateResult.success);
+    await Promise.all([first, second, last]);
+    expect(draw).toHaveBeenCalledWith(
+      'timestamp',
+      expect.objectContaining({ label: 'latest' }),
+      expect.any(Number),
+    );
+    expect(draw).toHaveBeenCalledWith('wave', expect.objectContaining({ score: undefined }), expect.any(Number));
+    const count = bridge.updateImageRawData.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(count);
+    display.dispose();
+  });
+
+  it('falls back to text on image failure and does not leave a retry timer running', async () => {
+    const { display, bridge } = setup();
+    bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
+    await display.show(hud, frame);
+    expect(bridge.rebuildPageContainer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        textObject: expect.arrayContaining([expect.objectContaining({ containerName: 'row1' })]),
+      }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+    display.dispose();
+  });
+});
+
+it('restores a lost native page on re-entry and uses the latest hidden selection', async () => {
+  const { display, bridge, draw } = setup();
+  await display.show(hud, frame);
+  display.setActive(false);
+  await display.show(hud, { ...frame, label: 'while hidden' });
+  expect(bridge.updateImageRawData).toHaveBeenCalledTimes(4);
+  display.setActive(true);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
+  expect(draw).toHaveBeenCalledWith(
+    'timestamp',
+    expect.objectContaining({ label: 'while hidden' }),
+    expect.any(Number),
+  );
+  display.dispose();
+});

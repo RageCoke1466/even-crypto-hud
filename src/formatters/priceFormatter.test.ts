@@ -202,3 +202,27 @@ describe('formatLoadingHud', () => {
     });
   });
 });
+
+it('keeps a missing primary in position and includes available changes in the text fallback', () => {
+  const coins = [
+    { id: 'a', name: 'Alpha', symbol: 'AAA' },
+    { id: 'b', name: 'Beta', symbol: 'BBB' },
+  ];
+  const updatedAt = new Date();
+  const text = formatHudSnapshot(
+    {
+      updatedAt,
+      provider: 'coingecko',
+      quoteSymbol: 'USD',
+      assets: [
+        { coin: coins[1], price: 10, change24h: 4.2, updatedAt, provider: 'coingecko', quoteSymbol: 'USD' },
+      ],
+    },
+    undefined,
+    coins,
+  );
+  expect(text.rows[0]).toContain('AAA');
+  expect(text.rows[0]).toContain('—');
+  expect(text.rows[1]).toContain('BBB');
+  expect(text.rows[1]).toContain('+4.2%');
+});

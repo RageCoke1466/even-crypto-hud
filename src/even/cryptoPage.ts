@@ -1,6 +1,5 @@
 import {
   CreateStartUpPageContainer,
-  RebuildPageContainer,
   TextContainerProperty,
   TextContainerUpgrade,
   type EvenAppBridge,
@@ -21,8 +20,7 @@ const ROW_UPDATE_LENGTH = 32;
 const ACTIVITY_GAUGE_UPDATE_LENGTH = 24;
 const ROW_HEIGHT = 32;
 const ROW_Y_POSITIONS = [82, 119, 156, 193] as const;
-const ACTIVITY_GAUGE_Y_POSITION = ROW_Y_POSITIONS[ROW_Y_POSITIONS.length - 1];
-const CRYPTO_HUD_LAYOUT_KEY = 'fixed-layout';
+const HEADER_Y = 39;
 
 export function buildCryptoHudPage(text: HudText): CreateStartUpPageContainer {
   return new CreateStartUpPageContainer({
@@ -43,8 +41,8 @@ export function buildCryptoHudPage(text: HudText): CreateStartUpPageContainer {
         isEventCapture: 1,
       }),
       new TextContainerProperty({
-        xPosition: 314,
-        yPosition: 82,
+        xPosition: 48,
+        yPosition: HEADER_Y,
         width: 214,
         height: 38,
         borderWidth: 0,
@@ -63,7 +61,7 @@ export function buildCryptoHudPage(text: HudText): CreateStartUpPageContainer {
       buildActivityGaugeContainer(
         CONTAINERS.activityGauge.id,
         CONTAINERS.activityGauge.name,
-        ACTIVITY_GAUGE_Y_POSITION,
+        HEADER_Y,
         text.activityGauge,
       ),
     ],
@@ -84,18 +82,6 @@ export function buildCryptoHudUpdates(text: HudText): TextContainerUpgrade[] {
       ACTIVITY_GAUGE_UPDATE_LENGTH,
     ),
   ];
-}
-
-export function getCryptoHudLayoutKey(_text: HudText): string {
-  return CRYPTO_HUD_LAYOUT_KEY;
-}
-
-export async function createCryptoHudPage(bridge: EvenAppBridge, text: HudText) {
-  return bridge.createStartUpPageContainer(buildCryptoHudPage(text));
-}
-
-export async function rebuildCryptoHudPage(bridge: EvenAppBridge, text: HudText): Promise<boolean> {
-  return bridge.rebuildPageContainer(new RebuildPageContainer(buildCryptoHudPage(text).toJson()));
 }
 
 export async function updateCryptoHudPage(bridge: EvenAppBridge, text: HudText): Promise<boolean[]> {

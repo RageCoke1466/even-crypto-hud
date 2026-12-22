@@ -10,8 +10,9 @@ import {
   type CryptoAppState,
 } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
-import { createCryptoHudPage, getCryptoHudLayoutKey, rebuildCryptoHudPage, updateCryptoHudPage } from './even/cryptoPage';
-import type { HudText } from './formatters/priceFormatter';
+import { createDisplay } from './even/marketPage';
+import { presentQuotes } from './formatters/quotes';
+import { formatLocalTime, type HudText } from './formatters/priceFormatter';
 import { CoinGeckoMarketActivitySource } from './market/coinGeckoMarketActivitySource';
 import { CoinGeckoCoinCatalogSource } from './prices/coinCatalogSource';
 import { CoinGeckoPriceSource } from './prices/coingeckoPriceSource';
@@ -63,9 +64,8 @@ let storageWrites = Promise.resolve();
 
 let evenBridge: Awaited<ReturnType<typeof connectEvenBridge>> | null = null;
 let unsubscribeEvenHubEvents: (() => void) | null = null;
-let glassesPageCreated = false;
+let display: ReturnType<typeof createDisplay> | undefined;
 let glassesPageShuttingDown = false;
-let currentHudLayoutKey: string | null = null;
 let currentHudText: HudText = buildMissingKeyState().hudText;
 
 function currentState(): CryptoAppState {
@@ -74,21 +74,33 @@ function currentState(): CryptoAppState {
   const coins = getWatchlistPage(watchlist, page);
   const context = { currentPage: page, totalPages: getWatchlistPageCount(watchlist) };
   if (priceError) {
-    return buildErrorState(priceError, {timestamp: '', rows: ['PRICE ERROR', 'OPEN PHONE', '', ''], activityGauge: ''});
+    return buildErrorState(priceError, {
+      timestamp: '',
+      rows: ['PRICE ERROR', 'OPEN PHONE', '', ''],
+      activityGauge: '',
+    });
   }
   if (!snapshot) return buildLoadingState(coins, context);
   const assets = snapshot.assets;
-  const visible = coins.flatMap(coin => assets.find(asset => coin.id === asset.coin.id) ?? []);
-  return buildSnapshotState({ ...snapshot, assets: visible }, context);
+  const visible = coins.flatMap((coin) => assets.find((asset) => coin.id === asset.coin.id) ?? []);
+  return buildSnapshotState({ ...snapshot, assets: visible }, context, coins);
 }
 
 function render() {
   const state = currentState();
   currentHudText = state.hudText;
   renderPhone({
-    watchlist, catalog, snapshot, page, hasKey: !!keyStore.load(),
-    message: state.message, notice, failed: !!priceError,
-    onChange: changeWatchlist, onKey: changeKey, onPage: showPage,
+    watchlist,
+    catalog,
+    snapshot,
+    page,
+    hasKey: !!keyStore.load(),
+    message: state.message,
+    notice,
+    failed: !!priceError,
+    onChange: changeWatchlist,
+    onKey: changeKey,
+    onPage: showPage,
     onRefresh: () => void restoreSettings(true),
   });
 }
@@ -104,12 +116,14 @@ function showPage(index: number) {
 }
 
 function writeStorage(write: () => Promise<boolean>) {
-  storageWrites = storageWrites.then(async () => {
-    if (!await write()) throw new Error('Storage unavailable');
-  }).catch(() => {
-    notice = 'Saved on phone. Even storage sync failed.';
-    render();
-  });
+  storageWrites = storageWrites
+    .then(async () => {
+      if (!(await write())) throw new Error('Storage unavailable');
+    })
+    .catch(() => {
+      notice = 'Saved on phone. Even storage sync failed.';
+      render();
+    });
 }
 
 function changeKey(key: string) {
@@ -117,7 +131,8 @@ function changeKey(key: string) {
   if (key) keyStore.save(key);
   else keyStore.clear();
   const bridge = evenBridge;
-  if (bridge) writeStorage(() => key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge));
+  if (bridge)
+    writeStorage(() => (key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge)));
   void loadCatalog();
   void refreshPrice(true);
 }
@@ -188,7 +203,7 @@ async function loadCatalog() {
   if (!apiKey || cached) return;
   const version = keyVersion;
   try {
-    const fetched = await new CoinGeckoCoinCatalogSource({apiKey}).getCoins();
+    const fetched = await new CoinGeckoCoinCatalogSource({ apiKey }).getCoins();
     if (version !== keyVersion || apiKey !== keyStore.load()) return;
     catalog = fetched;
     coinCatalogStore.save(fetched, new Date());
@@ -213,8 +228,8 @@ async function refreshPrice(syncLoading = false) {
   if (version !== requestVersion) return;
   try {
     const [prices, marketActivity] = await Promise.all([
-      new CoinGeckoPriceSource({apiKey}).getPrices(watchlist),
-      new CoinGeckoMarketActivitySource({apiKey}).getLatest().catch(() => undefined),
+      new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
+      new CoinGeckoMarketActivitySource({ apiKey }).getLatest().catch(() => undefined),
     ]);
     if (version !== requestVersion) return;
     snapshot = { ...prices, marketActivity };
@@ -230,6 +245,10 @@ async function connect() {
   if (!hasEvenHostBridge(window)) return;
   try {
     evenBridge = await connectEvenBridge();
+    display = createDisplay(evenBridge, (message) => {
+      notice = message;
+      render();
+    });
     bindEvenHubEvents(evenBridge);
     await restoreSettings();
   } catch {
@@ -244,6 +263,18 @@ function bindEvenHubEvents(bridge: Awaited<ReturnType<typeof connectEvenBridge>>
   }
 
   unsubscribeEvenHubEvents = bridge.onEvenHubEvent((event) => {
+    switch (event.sysEvent?.eventType) {
+      case OsEventTypeList.FOREGROUND_EXIT_EVENT:
+        display?.setActive(false);
+        return;
+      case OsEventTypeList.FOREGROUND_ENTER_EVENT:
+        display?.setActive(true);
+        return;
+      case OsEventTypeList.ABNORMAL_EXIT_EVENT:
+      case OsEventTypeList.SYSTEM_EXIT_EVENT:
+        display?.dispose();
+        return;
+    }
     if (isDoubleTapEvent(event)) {
       void shutDownGlassesPage();
       return;
@@ -301,42 +332,17 @@ async function shutDownGlassesPage(): Promise<void> {
 }
 
 async function syncGlasses(hudText: HudText): Promise<void> {
-  currentHudText = hudText;
-  const nextHudLayoutKey = getCryptoHudLayoutKey(hudText);
-
-  if (!evenBridge) {
+  if (!display) return;
+  const coins = getWatchlistPage(watchlist, page);
+  if (!snapshot || !keyStore.load() || !coins.length) {
+    await display.show(hudText);
     return;
   }
-
-  if (!glassesPageCreated) {
-    const result = await createCryptoHudPage(evenBridge, hudText);
-    glassesPageCreated = result === 0;
-    currentHudLayoutKey = glassesPageCreated ? nextHudLayoutKey : null;
-
-    if (!glassesPageCreated) {
-      const rebuilt = await rebuildCryptoHudPage(evenBridge, hudText);
-      glassesPageCreated = rebuilt;
-      currentHudLayoutKey = rebuilt ? nextHudLayoutKey : null;
-
-    }
-
-    if (glassesPageCreated) {
-      await updateCryptoHudPage(evenBridge, hudText);
-    }
-    return;
-  }
-
-  if (currentHudLayoutKey !== nextHudLayoutKey) {
-    const rebuilt = await rebuildCryptoHudPage(evenBridge, hudText);
-    currentHudLayoutKey = rebuilt ? nextHudLayoutKey : currentHudLayoutKey;
-
-    if (rebuilt) {
-      await updateCryptoHudPage(evenBridge, hudText);
-    }
-    return;
-  }
-
-  await updateCryptoHudPage(evenBridge, hudText);
+  await display.show(hudText, {
+    quotes: presentQuotes(coins, snapshot.assets),
+    score: snapshot.marketActivity?.score,
+    label: formatLocalTime(snapshot.updatedAt) + '   ' + (page + 1) + '/' + getWatchlistPageCount(watchlist),
+  });
 }
 
 void connect();
@@ -348,6 +354,7 @@ const timer = window.setInterval(() => {
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) {
     window.clearInterval(timer);
+    display?.dispose();
     unsubscribeEvenHubEvents?.();
   }
 });
