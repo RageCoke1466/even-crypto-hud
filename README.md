@@ -6,6 +6,8 @@
 
 Pin one coin on your phone and keep it in view as you scroll through your watchlist on Even G2. Each page shows USD prices and 24-hour changes for up to four coins.
 
+**[Noncommercial license](LICENSE)** · Commercial use requires separate written permission.
+
 <table>
   <thead>
     <tr><th>Phone watchlist</th><th>Even G2 · BTC pinned</th></tr>
@@ -98,3 +100,11 @@ pnpm run build
 Download `even-crypto.ehpk` from [GitHub Releases](https://github.com/RageCoke1466/even-crypto-hud/releases).
 
 To publish a new version, update `version` in both `package.json` and `app.json`, then merge the change to `main`. The release workflow checks the build, creates the `v<version>` tag and uploads the package.
+
+## License
+
+The [Crypto HUD Noncommercial License 1.0](LICENSE) allows personal use, study, modification and redistribution for noncommercial purposes. If you share a copy, include the license, preserve applicable notices and identify any changes.
+
+Commercial use, including use in business operations or in a paid or ad-supported product, requires separate prior written permission from the relevant rights holders.
+
+Third-party components keep their own licenses. The build includes the project terms in `LICENSE.txt` and bundled dependency notices in `THIRD-PARTY-NOTICES.txt`.
