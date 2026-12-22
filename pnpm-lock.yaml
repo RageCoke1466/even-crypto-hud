@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@evenrealities/even_hub_sdk':
-        specifier: ^0.0.10
-        version: 0.0.10
+        specifier: ^0.0.16
+        version: 0.0.16
     devDependencies:
       '@evenrealities/evenhub-cli':
         specifier: ^0.1.13
@@ -243,8 +243,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@evenrealities/even_hub_sdk@0.0.10':
-    resolution: {integrity: sha512-95zmlbFzyyh+TxPz5Wq8Ix4IxUDZzo/WJWAUXPQ/83kaU8R78MOYYBgKDM47Yw61LoEn+Ob5GNLDu/T9bj85xA==}
+  '@evenrealities/even_hub_sdk@0.0.16':
+    resolution: {integrity: sha512-8/qMR4W3vna6xAM5/dFDmKoTR98D7Vo3TDBrtS0JgdUSvBVyAnUXuhODI3H587fI2TfLbp4T+FNT3EdkB3+Big==}
     engines: {node: ^20.0.0 || >=22.0.0}
 
   '@evenrealities/evenhub-cli@0.1.13':
@@ -1207,7 +1207,7 @@ snapshots:
   '@esbuild/win32-x64@0.27.7':
     optional: true
 
-  '@evenrealities/even_hub_sdk@0.0.10': {}
+  '@evenrealities/even_hub_sdk@0.0.16': {}
 
   '@evenrealities/evenhub-cli@0.1.13(@types/node@24.13.1)(typescript@5.9.3)':
     dependencies:

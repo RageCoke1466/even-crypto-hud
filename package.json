@@ -13,7 +13,7 @@
     "simulator": "node scripts/run-simulator.mjs"
   },
   "dependencies": {
-    "@evenrealities/even_hub_sdk": "^0.0.10"
+    "@evenrealities/even_hub_sdk": "^0.0.16"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "^0.1.13",
