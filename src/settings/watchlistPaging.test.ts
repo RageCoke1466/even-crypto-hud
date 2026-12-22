@@ -26,7 +26,23 @@ describe('watchlist paging', () => {
       'solana',
       'ripple',
     ]);
-    expect(getWatchlistPage(watchlist, 1).map((coin) => coin.id)).toEqual(['dogecoin', 'cardano']);
+    expect(getWatchlistPage(watchlist, 1).map((coin) => coin.id)).toEqual(['bitcoin', 'dogecoin', 'cardano']);
+  });
+
+  it('keeps the same primary coin across three pages without changing watchlist order', () => {
+    const coins = [...watchlist, {id: 'a', symbol:'A', name:'A'}, {id:'b',symbol:'B',name:'B'}]
+      .map(coin => ({...coin, pinned: coin.id === 'solana'}));
+    expect(getWatchlistPageCount(coins)).toBe(3);
+    const pages = [0, 1, 2].map(i => getWatchlistPage(coins, i).map(c => c.id));
+    expect(pages).toEqual([
+      ['solana', 'bitcoin', 'ethereum', 'ripple'],
+      ['solana', 'dogecoin', 'cardano', 'a'],
+      ['solana', 'b'],
+    ]);
+    expect(coins[0].id).toBe('bitcoin');
+    expect(getWatchlistPage([], 3)).toEqual([]);
+    expect(getWatchlistPage(coins.slice(0, 1), 5)).toEqual(coins.slice(0, 1));
+    expect(getWatchlistPageCount(coins.slice(0, 7))).toBe(2);
   });
 
   it('wraps manual page movement at the start and end of the watchlist', () => {

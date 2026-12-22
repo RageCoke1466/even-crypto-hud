@@ -5,6 +5,7 @@ export interface CryptoPriceSnapshot {
   coin: WatchlistCoin;
   quoteSymbol: 'USD';
   price: number;
+  change24h?: number;
   updatedAt: Date;
   provider: 'coingecko' | 'mock';
 }

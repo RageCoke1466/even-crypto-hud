@@ -168,3 +168,21 @@ describe('Even App bridge watchlist storage', () => {
     ]);
   });
 });
+
+it('stores only one explicit pin, including when the first coin is pinned', async () => {
+  let data = '';
+  const store = createWatchlistStore({
+    getItem: () => data,
+    setItem: (_, value) => { data = value; },
+    removeItem: () => { data = ''; },
+  });
+  store.save(DEFAULT_WATCHLIST.map(coin => ({ ...coin, pinned: true })));
+  const expected = [{ ...DEFAULT_WATCHLIST[0], pinned: true }, ...DEFAULT_WATCHLIST.slice(1)];
+  expect(store.load()).toEqual(expected);
+  const bridge = {
+    setLocalStorage: async (_: string, value: string) => { data = value; return true; },
+    getLocalStorage: async () => data,
+  };
+  await saveWatchlistToBridgeStorage(bridge, store.load());
+  expect(await loadWatchlistFromBridgeStorage(bridge)).toEqual(expected);
+});

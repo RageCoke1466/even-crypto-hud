@@ -22,12 +22,19 @@ export function buildMissingKeyState(): CryptoAppState {
   };
 }
 
-export function buildSnapshotState(snapshot: CryptoWatchlistSnapshot, page?: HudPageContext): CryptoAppState {
+export function buildSnapshotState(
+  snapshot: CryptoWatchlistSnapshot,
+  page?: HudPageContext,
+  coins?: WatchlistCoin[],
+): CryptoAppState {
   const symbols = snapshot.assets.map((asset) => asset.coin.symbol).join(', ');
 
   return {
-    message: `${symbols} updated from CoinGecko.`,
-    hudText: formatHudSnapshot(snapshot, page),
+    message:
+      coins && coins.length > snapshot.assets.length
+        ? 'Some prices are unavailable on this page.'
+        : `${symbols} updated from CoinGecko.`,
+    hudText: formatHudSnapshot(snapshot, page, coins),
     shouldFetch: true,
   };
 }

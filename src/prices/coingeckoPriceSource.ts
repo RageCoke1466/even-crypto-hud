@@ -12,7 +12,7 @@ interface CoinGeckoPriceSourceOptions {
   now?: () => Date;
 }
 
-type CoinGeckoSimplePriceResponse = Record<string, { usd?: number } | undefined>;
+type CoinGeckoSimplePriceResponse = Record<string, { usd?: number; usd_24h_change?: number | null } | undefined>;
 
 export class CoinGeckoPriceSource implements PriceProvider {
   private readonly apiKey: string;
@@ -32,6 +32,7 @@ export class CoinGeckoPriceSource implements PriceProvider {
       ids: ids.join(','),
       vs_currencies: 'usd',
       precision: 'full',
+      include_24hr_change: 'true',
     });
 
     const response = await this.fetchFn(buildCoinGeckoDemoUrl(`${SIMPLE_PRICE_URL}?${params.toString()}`, this.apiKey));
@@ -51,8 +52,9 @@ export class CoinGeckoPriceSource implements PriceProvider {
     const data = (await response.json()) as CoinGeckoSimplePriceResponse;
     const assets = coins.flatMap((coin): CryptoPriceSnapshot[] => {
       const price = data[coin.id]?.usd;
+      const change = data[coin.id]?.usd_24h_change;
 
-      if (typeof price !== 'number' || Number.isNaN(price)) {
+      if (typeof price !== 'number' || !Number.isFinite(price)) {
         return [];
       }
 
@@ -61,6 +63,7 @@ export class CoinGeckoPriceSource implements PriceProvider {
           coin,
           quoteSymbol: 'USD',
           price,
+          change24h: typeof change === 'number' && Number.isFinite(change) ? change : undefined,
           updatedAt: requestedAt,
           provider: 'coingecko',
         },

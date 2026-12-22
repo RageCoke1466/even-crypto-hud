@@ -1,4 +1,5 @@
 import './styles.css';
+import { mountPhone } from './phone/Phone';
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
 import {
   buildEmptyWatchlistState,
@@ -9,10 +10,10 @@ import {
   type CryptoAppState,
 } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
-import { createCryptoHudPage, getCryptoHudLayoutKey, rebuildCryptoHudPage, updateCryptoHudPage } from './even/cryptoPage';
-import { type HudPageContext, type HudText } from './formatters/priceFormatter';
+import { createDisplay } from './even/marketPage';
+import { presentQuotes } from './formatters/quotes';
+import { formatLocalTime, type HudText } from './formatters/priceFormatter';
 import { CoinGeckoMarketActivitySource } from './market/coinGeckoMarketActivitySource';
-import type { MarketActivitySnapshot } from './market/types';
 import { CoinGeckoCoinCatalogSource } from './prices/coinCatalogSource';
 import { CoinGeckoPriceSource } from './prices/coingeckoPriceSource';
 import type { CryptoWatchlistSnapshot } from './prices/types';
@@ -25,15 +26,10 @@ import {
 import { createBrowserCoinCatalogStore } from './settings/coinCatalogStore';
 import {
   DEFAULT_WATCHLIST,
-  addCoinToWatchlist,
   createBrowserWatchlistStore,
   loadWatchlistFromBridgeStorage,
-  moveWatchlistCoin,
-  removeWatchlistCoin,
   saveWatchlistToBridgeStorage,
-  searchCoinCatalog,
-  type CoinCatalogEntry,
-  type WatchlistCoin,
+  type WatchlistEdit,
 } from './settings/watchlistStore';
 import {
   getNextWatchlistPageIndex,
@@ -54,157 +50,272 @@ if (!root) {
 const keyStore = createBrowserApiKeyStore();
 const watchlistStore = createBrowserWatchlistStore();
 const coinCatalogStore = createBrowserCoinCatalogStore();
-const elements = renderShell(root);
+const renderPhone = mountPhone(root);
+let watchlist = watchlistStore.load();
+let catalog = coinCatalogStore.loadAny() ?? DEFAULT_WATCHLIST;
+let page = 0;
+let snapshot: CryptoWatchlistSnapshot | null = null;
+let priceError = '';
+let notice = '';
+let displayNotice = '';
+let requestVersion = 0;
+let watchlistVersion = 0;
+let keyVersion = 0;
+let storageWrites = Promise.resolve();
 
-let evenBridge: Awaited<ReturnType<typeof connectEvenBridge>> | null = null;
+type Bridge = Awaited<ReturnType<typeof connectEvenBridge>>;
+let evenBridge: Bridge | null = null;
+let pendingEdits: WatchlistEdit[] | null = null;
+let restoring = false;
 let unsubscribeEvenHubEvents: (() => void) | null = null;
-let glassesPageCreated = false;
+let display: ReturnType<typeof createDisplay> | undefined;
+let pageClosed = false;
 let glassesPageShuttingDown = false;
-let currentHudLayoutKey: string | null = null;
 let currentHudText: HudText = buildMissingKeyState().hudText;
-let currentMarketActivity: MarketActivitySnapshot | undefined;
-let currentWatchlistPageIndex = 0;
-let latestSnapshot: CryptoWatchlistSnapshot | null = null;
-let coinCatalog: CoinCatalogEntry[] = coinCatalogStore.loadFresh(new Date()) ?? coinCatalogStore.loadAny() ?? [
-  ...DEFAULT_WATCHLIST,
-];
 
-startApp();
-
-function startApp(): void {
-  bindEvents();
-  renderWatchlistControls();
-  renderCoinSearchResults();
-  renderState(keyStore.load() ? buildLoadingState(getCurrentWatchlistPage(), getCurrentPageContext()) : buildMissingKeyState());
-  void connectBridgeInBackground();
-  void loadCoinCatalogInBackground();
-  void refreshPrice();
-
-  window.setInterval(() => {
-    if (keyStore.load()) {
-      void refreshPrice();
-    }
-  }, REFRESH_INTERVAL_MS);
+function currentState(): CryptoAppState {
+  if (!keyStore.load()) return buildMissingKeyState();
+  if (!watchlist.length) return buildEmptyWatchlistState();
+  const coins = getWatchlistPage(watchlist, page);
+  const context = { currentPage: page, totalPages: getWatchlistPageCount(watchlist) };
+  if (priceError) {
+    return buildErrorState(priceError, {
+      timestamp: '',
+      rows: ['PRICE ERROR', 'OPEN PHONE', '', ''],
+      activityGauge: '',
+    });
+  }
+  if (!snapshot) return buildLoadingState(coins, context);
+  const assets = snapshot.assets;
+  const visible = coins.flatMap((coin) => assets.find((asset) => coin.id === asset.coin.id) ?? []);
+  return buildSnapshotState({ ...snapshot, assets: visible }, context, coins);
 }
 
-function bindEvents(): void {
-  elements.form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const apiKey = elements.apiKeyInput.value;
-    keyStore.save(apiKey);
-    void persistApiKeyToBridgeStorage(apiKey);
-    void loadCoinCatalogInBackground();
-    void refreshPrice({ syncLoadingToGlasses: true });
-  });
-
-  elements.clearButton.addEventListener('click', () => {
-    keyStore.clear();
-    void clearApiKeyInBridgeStorage();
-    elements.apiKeyInput.value = '';
-    renderState(buildMissingKeyState());
-    void syncGlasses(buildMissingKeyState().hudText);
-  });
-
-  elements.refreshWatchlistButton.addEventListener('click', () => {
-    void refreshWatchlistFromBridgeStorage();
-  });
-
-  elements.coinSearchInput.addEventListener('input', () => {
-    renderCoinSearchResults();
-  });
-
-  elements.resultsList.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-action="add-coin"]');
-
-    if (!button?.dataset.coinId) {
-      return;
-    }
-
-    const coin = coinCatalog.find((catalogCoin) => catalogCoin.id === button.dataset.coinId);
-
-    if (!coin) {
-      return;
-    }
-
-    saveWatchlist(addCoinToWatchlist(watchlistStore.load(), coin));
-    elements.coinSearchInput.value = '';
-    renderWatchlistControls();
-    renderCoinSearchResults();
-    void refreshPrice({ syncLoadingToGlasses: true });
-  });
-
-  elements.watchlistList.addEventListener('click', (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-action]');
-
-    if (!button?.dataset.coinId) {
-      return;
-    }
-
-    const action = button.dataset.action;
-    const watchlist = watchlistStore.load();
-
-    if (action === 'remove-coin') {
-      saveWatchlist(removeWatchlistCoin(watchlist, button.dataset.coinId));
-      renderWatchlistControls();
-      renderCoinSearchResults();
-      void refreshPrice({ syncLoadingToGlasses: true });
-      return;
-    }
-
-    if (action === 'move-coin-up' || action === 'move-coin-down') {
-      saveWatchlist(
-        moveWatchlistCoin(watchlist, button.dataset.coinId, action === 'move-coin-up' ? 'up' : 'down'),
-      );
-      renderWatchlistControls();
-      renderCoinSearchResults();
-      const state = buildCurrentWatchlistPageState();
-      renderState(state);
-      void syncGlasses(state.hudText);
-    }
+function render() {
+  const state = currentState();
+  currentHudText = state.hudText;
+  renderPhone({
+    watchlist,
+    catalog,
+    snapshot,
+    page,
+    hasKey: !!keyStore.load(),
+    message: state.message,
+    notice: [notice, displayNotice].filter(Boolean).join(' '),
+    failed: !!priceError,
+    onChange: changeWatchlist,
+    onKey: changeKey,
+    onPage: showPage,
+    onRefresh: () => void restoreSettings(true),
   });
 }
 
-async function connectBridgeInBackground(): Promise<void> {
-  if (!hasEvenHostBridge(window)) {
-    updateBridgeStatus('Even bridge not detected. Open in simulator or on G2 to render glasses HUD.');
+function publish() {
+  render();
+  return syncGlasses(currentHudText);
+}
+
+function showPage(index: number) {
+  page = normalizeWatchlistPageIndex(index, watchlist);
+  void publish();
+}
+
+function writeStorage(write: () => Promise<boolean>) {
+  storageWrites = storageWrites
+    .then(async () => {
+      if (!(await write())) throw new Error('Storage unavailable');
+    })
+    .catch(() => {
+      notice = 'Saved on phone. Even storage sync failed.';
+      render();
+    });
+}
+
+function persistKey(bridge: Bridge, key: string | null) {
+  writeStorage(() => (key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge)));
+}
+
+function changeKey(key: string) {
+  keyVersion++;
+  if (key) keyStore.save(key);
+  else keyStore.clear();
+  if (evenBridge) persistKey(evenBridge, key);
+  void loadCatalog();
+  void refreshPrice(true);
+}
+
+function changeWatchlist(edit: WatchlistEdit) {
+  const next = edit(watchlist);
+  const membershipChanged = next.length !== watchlist.length;
+  watchlistVersion++;
+  watchlistStore.save(next);
+  watchlist = next;
+  page = normalizeWatchlistPageIndex(page, watchlist);
+  const bridge = evenBridge;
+  if (pendingEdits) pendingEdits.push(edit);
+  else if (bridge) writeStorage(() => saveWatchlistToBridgeStorage(bridge, next));
+  if (membershipChanged) void refreshPrice(true);
+  else void publish();
+}
+
+async function restoreWatchlist(bridge: Bridge, manual: boolean): Promise<boolean> {
+  const version = watchlistVersion;
+  try {
+    await storageWrites;
+    const remote = await loadWatchlistFromBridgeStorage(bridge);
+    // After the first read, a newer local edit already has its own queued write.
+    if (!pendingEdits && version !== watchlistVersion) return false;
+
+    // Keep phone edits local until we can apply them to the saved list, including its pin.
+    const edits = pendingEdits ?? [];
+    const next = remote ? edits.reduce((items, edit) => edit(items), remote) : watchlist;
+    const changed = JSON.stringify(next) !== JSON.stringify(watchlist);
+    if (changed) {
+      watchlistStore.save(next);
+      watchlist = next;
+      page = normalizeWatchlistPageIndex(page, watchlist);
+    }
+    if ((!remote && !manual) || edits.length) {
+      writeStorage(() => saveWatchlistToBridgeStorage(bridge, next));
+    }
+    pendingEdits = null;
+    if (manual) notice = remote || edits.length ? 'Watchlist synced.' : 'No saved watchlist found in Even storage.';
+    return changed;
+  } catch {
+    notice = 'Could not read the Even watchlist. Refresh to retry.';
+    return false;
+  }
+}
+
+async function restoreKey(bridge: Bridge): Promise<boolean> {
+  // A local edit before connection takes precedence, including an explicit clear.
+  if (keyVersion > 0) {
+    persistKey(bridge, keyStore.load());
+    return false;
+  }
+  try {
+    const remote = await loadApiKeyFromBridgeStorage(bridge);
+    if (keyVersion > 0) return false;
+    const local = keyStore.load();
+    if (remote && remote !== local) {
+      keyStore.save(remote);
+      void loadCatalog();
+      return true;
+    }
+    if (local && !remote) persistKey(bridge, local);
+  } catch {
+    notice = 'Could not read the API key from Even storage.';
+  }
+  return false;
+}
+
+async function restoreSettings(manual = false) {
+  if (restoring) return;
+  const bridge = evenBridge;
+  if (!bridge) {
+    notice = 'Open in the Even app to sync your watchlist.';
+    if (priceError) await refreshPrice(true);
+    else render();
     return;
   }
-
-  updateBridgeStatus('Waiting for Even bridge...');
-
-  window.setTimeout(() => {
-    if (!evenBridge) {
-      updateBridgeStatus('Even bridge not detected yet. Open in simulator or on G2 to render glasses HUD.');
-    }
-  }, 3000);
-
+  restoring = true;
+  let changed: boolean;
   try {
-    evenBridge = await connectEvenBridge();
-    updateBridgeStatus('Even bridge connected.');
-    logInfo('Even bridge connected');
-    bindEvenHubEvents(evenBridge);
-    const restoredWatchlist = await restoreWatchlistFromBridgeStorage();
-    const restoredApiKey = await restoreApiKeyFromBridgeStorage();
+    const [listChanged, keyChanged] = await Promise.all([
+      restoreWatchlist(bridge, manual),
+      manual ? false : restoreKey(bridge),
+    ]);
+    changed = listChanged || keyChanged;
+  } finally {
+    restoring = false;
+  }
+  if (pageClosed) return;
+  if (changed || (manual && priceError)) await refreshPrice(manual);
+  else await publish();
+}
 
-    if (restoredWatchlist && !restoredApiKey) {
-      await refreshPrice();
-      return;
-    }
+async function loadCatalog() {
+  const apiKey = keyStore.load();
+  const cached = coinCatalogStore.loadFresh(new Date());
+  if (!apiKey || cached) return;
+  const version = keyVersion;
+  try {
+    const fetched = await new CoinGeckoCoinCatalogSource({ apiKey }).getCoins();
+    if (version !== keyVersion || apiKey !== keyStore.load()) return;
+    catalog = fetched;
+    coinCatalogStore.save(fetched, new Date());
+  } catch {
+    if (version !== keyVersion || apiKey !== keyStore.load()) return;
+    notice = 'Using the locally available coin list.';
+  }
+  render();
+}
 
-    if (!restoredWatchlist && !restoredApiKey) {
-      await syncGlasses(currentHudText);
-    }
+async function refreshPrice(syncLoading = false) {
+  const version = ++requestVersion;
+  const apiKey = keyStore.load();
+  priceError = '';
+  if (syncLoading || !apiKey || !watchlist.length) snapshot = null;
+  render();
+  if (!apiKey || !watchlist.length) {
+    await syncGlasses(currentHudText);
+    return;
+  }
+  if (syncLoading) await syncGlasses(currentHudText);
+  if (version !== requestVersion) return;
+  try {
+    const [prices, marketActivity] = await Promise.all([
+      new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
+      new CoinGeckoMarketActivitySource({ apiKey }).getLatest().catch(() => undefined),
+    ]);
+    if (version !== requestVersion) return;
+    snapshot = { ...prices, marketActivity };
   } catch (error) {
-    updateBridgeStatus(`Even bridge error: ${messageFrom(error)}`);
+    if (version !== requestVersion) return;
+    snapshot = null;
+    priceError = error instanceof Error ? error.message : 'Price update failed';
+  }
+  await publish();
+}
+
+async function connect() {
+  if (!hasEvenHostBridge(window)) return;
+  pendingEdits = [];
+  try {
+    const bridge = await connectEvenBridge();
+    if (pageClosed) return;
+    evenBridge = bridge;
+    display = createDisplay(evenBridge, (message) => {
+      if (displayNotice === message) return;
+      displayNotice = message;
+      render();
+    });
+    bindEvenHubEvents(evenBridge);
+    await restoreSettings();
+  } catch {
+    notice = 'Could not connect to G2.';
+    render();
   }
 }
 
-function bindEvenHubEvents(bridge: Awaited<ReturnType<typeof connectEvenBridge>>): void {
+function bindEvenHubEvents(bridge: Bridge): void {
   if (unsubscribeEvenHubEvents) {
     return;
   }
 
   unsubscribeEvenHubEvents = bridge.onEvenHubEvent((event) => {
+    switch (event.sysEvent?.eventType) {
+      case OsEventTypeList.FOREGROUND_EXIT_EVENT:
+        display?.setActive(false);
+        return;
+      case OsEventTypeList.FOREGROUND_ENTER_EVENT:
+        display?.setActive(true);
+        return;
+      case OsEventTypeList.ABNORMAL_EXIT_EVENT:
+      case OsEventTypeList.SYSTEM_EXIT_EVENT:
+        display?.dispose();
+        return;
+    }
     if (isDoubleTapEvent(event)) {
       void shutDownGlassesPage();
       return;
@@ -216,7 +327,7 @@ function bindEvenHubEvents(bridge: Awaited<ReturnType<typeof connectEvenBridge>>
       return;
     }
 
-    void turnWatchlistPage(pageDirection);
+    if (getWatchlistPageCount(watchlist) > 1) showPage(getNextWatchlistPageIndex(page, watchlist, pageDirection));
   });
 }
 
@@ -240,19 +351,6 @@ function scrollPageDirectionFromEvent(event: EvenHubEvent): WatchlistPageDirecti
   return null;
 }
 
-async function turnWatchlistPage(direction: WatchlistPageDirection): Promise<void> {
-  const watchlist = watchlistStore.load();
-
-  if (getWatchlistPageCount(watchlist) <= 1) {
-    return;
-  }
-
-  currentWatchlistPageIndex = getNextWatchlistPageIndex(currentWatchlistPageIndex, watchlist, direction);
-  const state = buildCurrentWatchlistPageState();
-  renderState(state);
-  await syncGlasses(state.hudText);
-}
-
 async function shutDownGlassesPage(): Promise<void> {
   if (!evenBridge || glassesPageShuttingDown) {
     return;
@@ -263,553 +361,42 @@ async function shutDownGlassesPage(): Promise<void> {
   try {
     const shutDown = await evenBridge.shutDownPageContainer(1);
 
-    if (shutDown) {
-      updateBridgeStatus('Glasses HUD exit requested.');
-      return;
-    }
+    if (shutDown) return;
 
-    updateBridgeStatus('Glasses HUD exit was not accepted.');
-  } catch (error) {
-    updateBridgeStatus(`Glasses HUD exit failed: ${messageFrom(error)}`);
-    logError('Glasses HUD exit failed', error);
+    notice = 'Glasses HUD exit was not accepted.';
+  } catch {
+    notice = 'Glasses HUD exit failed.';
   } finally {
+    render();
     glassesPageShuttingDown = false;
   }
 }
 
-async function restoreApiKeyFromBridgeStorage(): Promise<boolean> {
-  if (!evenBridge) {
-    return false;
-  }
-
-  try {
-    const bridgeApiKey = await loadApiKeyFromBridgeStorage(evenBridge);
-    const localApiKey = keyStore.load();
-
-    if (bridgeApiKey) {
-      if (bridgeApiKey === localApiKey) {
-        return false;
-      }
-
-      keyStore.save(bridgeApiKey);
-      elements.apiKeyInput.value = bridgeApiKey;
-      logInfo('API key restored from Even storage');
-      await loadCoinCatalogInBackground();
-      await refreshPrice();
-      return true;
-    }
-
-    if (localApiKey) {
-      await saveApiKeyToBridgeStorage(evenBridge, localApiKey);
-    }
-  } catch (error) {
-    updateBridgeStatus(`Even storage error: ${messageFrom(error)}`);
-  }
-
-  return false;
-}
-
-async function restoreWatchlistFromBridgeStorage(): Promise<boolean> {
-  if (!evenBridge) {
-    return false;
-  }
-
-  try {
-    const bridgeWatchlist = await loadWatchlistFromBridgeStorage(evenBridge);
-    const localWatchlist = watchlistStore.load();
-
-    if (bridgeWatchlist) {
-      if (areWatchlistsEqual(bridgeWatchlist, localWatchlist)) {
-        return false;
-      }
-
-      watchlistStore.save(bridgeWatchlist);
-      renderWatchlistControls();
-      renderCoinSearchResults();
-      logInfo(`Watchlist restored from Even storage (${bridgeWatchlist.length} coins)`);
-      return true;
-    }
-
-    await saveWatchlistToBridgeStorage(evenBridge, localWatchlist);
-    logInfo(`Watchlist synced to Even storage (${localWatchlist.length} coins)`);
-  } catch (error) {
-    updateBridgeStatus(`Even watchlist storage error: ${messageFrom(error)}`);
-    logError('Even watchlist storage error', error);
-  }
-
-  return false;
-}
-
-async function refreshWatchlistFromBridgeStorage(): Promise<void> {
-  if (!evenBridge) {
-    updateBridgeStatus('Even bridge not connected. Open in simulator or on G2 to sync watchlist.');
-    logWarn('Cannot refresh watchlist before Even bridge connects');
-    return;
-  }
-
-  try {
-    const bridgeWatchlist = await loadWatchlistFromBridgeStorage(evenBridge);
-
-    if (!bridgeWatchlist) {
-      elements.message.textContent = 'No saved watchlist found in Even storage.';
-      logWarn('No saved watchlist found in Even storage');
-      return;
-    }
-
-    watchlistStore.save(bridgeWatchlist);
-    renderWatchlistControls();
-    renderCoinSearchResults();
-    logInfo(`Watchlist refreshed from Even storage (${bridgeWatchlist.length} coins)`);
-    await refreshPrice({ syncLoadingToGlasses: true });
-  } catch (error) {
-    elements.message.textContent = `Watchlist sync failed: ${messageFrom(error)}`;
-    logError('Watchlist sync failed', error);
-  }
-}
-
-async function persistApiKeyToBridgeStorage(apiKey: string): Promise<void> {
-  if (!evenBridge) {
-    return;
-  }
-
-  try {
-    const saved = await saveApiKeyToBridgeStorage(evenBridge, apiKey);
-    if (!saved) {
-      updateBridgeStatus('Even storage did not save API key.');
-    }
-  } catch (error) {
-    updateBridgeStatus(`Even storage error: ${messageFrom(error)}`);
-  }
-}
-
-async function clearApiKeyInBridgeStorage(): Promise<void> {
-  if (!evenBridge) {
-    return;
-  }
-
-  try {
-    const cleared = await clearApiKeyFromBridgeStorage(evenBridge);
-    if (!cleared) {
-      updateBridgeStatus('Even storage did not clear API key.');
-    }
-  } catch (error) {
-    updateBridgeStatus(`Even storage error: ${messageFrom(error)}`);
-  }
-}
-
-function saveWatchlist(watchlist: WatchlistCoin[]): void {
-  watchlistStore.save(watchlist);
-  void persistWatchlistToBridgeStorage(watchlist);
-}
-
-async function persistWatchlistToBridgeStorage(watchlist: WatchlistCoin[]): Promise<void> {
-  if (!evenBridge) {
-    return;
-  }
-
-  try {
-    const saved = await saveWatchlistToBridgeStorage(evenBridge, watchlist);
-    if (!saved) {
-      updateBridgeStatus('Even storage did not save watchlist.');
-      logWarn('Even storage did not save watchlist');
-    }
-  } catch (error) {
-    updateBridgeStatus(`Even watchlist storage error: ${messageFrom(error)}`);
-    logError('Even watchlist storage error', error);
-  }
-}
-
-async function loadCoinCatalogInBackground(): Promise<void> {
-  const apiKey = keyStore.load();
-
-  if (!apiKey) {
-    coinCatalog = coinCatalogStore.loadAny() ?? [...DEFAULT_WATCHLIST];
-    renderCoinSearchResults();
-    return;
-  }
-
-  const freshCatalog = coinCatalogStore.loadFresh(new Date());
-
-  if (freshCatalog) {
-    coinCatalog = freshCatalog;
-    renderCoinSearchResults();
-    return;
-  }
-
-  try {
-    const fetchedCatalog = await new CoinGeckoCoinCatalogSource({ apiKey }).getCoins();
-    coinCatalogStore.save(fetchedCatalog, new Date());
-    coinCatalog = fetchedCatalog;
-    renderCoinSearchResults();
-  } catch (error) {
-    const staleCatalog = coinCatalogStore.loadAny();
-
-    if (staleCatalog) {
-      coinCatalog = staleCatalog;
-      elements.message.textContent = `Using cached coin list. ${messageFrom(error)}`;
-      renderCoinSearchResults();
-      return;
-    }
-
-    coinCatalog = [...DEFAULT_WATCHLIST];
-    elements.message.textContent = `Coin list unavailable. ${messageFrom(error)}`;
-    renderCoinSearchResults();
-  }
-}
-
-async function refreshPrice(options: { syncLoadingToGlasses?: boolean } = {}): Promise<void> {
-  const apiKey = keyStore.load();
-  const watchlist = watchlistStore.load();
-  currentWatchlistPageIndex = normalizeWatchlistPageIndex(currentWatchlistPageIndex, watchlist);
-  const visibleWatchlist = getCurrentWatchlistPage();
-  const pageContext = getCurrentPageContext();
-  renderWatchlistControls();
-
-  if (!apiKey) {
-    latestSnapshot = null;
-    const state = buildMissingKeyState();
-    renderState(state);
-    await syncGlasses(state.hudText);
-    return;
-  }
-
-  if (visibleWatchlist.length === 0) {
-    latestSnapshot = null;
-    const state = buildEmptyWatchlistState();
-    renderState(state);
-    await syncGlasses(state.hudText);
-    return;
-  }
-
-  latestSnapshot = null;
-  const loadingState = buildLoadingState(visibleWatchlist, pageContext);
-  renderState(loadingState);
-
-  if (options.syncLoadingToGlasses) {
-    await syncGlasses(loadingState.hudText);
-  }
-
-  try {
-    const [snapshot, marketActivity] = await Promise.all([
-      new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
-      refreshMarketActivity(apiKey),
-    ]);
-    latestSnapshot = { ...snapshot, marketActivity };
-    const state = buildSnapshotState(getCurrentSnapshotPage(latestSnapshot), pageContext);
-    renderState(state);
-    await syncGlasses(state.hudText);
-  } catch (error) {
-    const state = buildErrorState(messageFrom(error), currentHudText);
-    renderState(state);
-    await syncGlasses(state.hudText);
-  }
-}
-
-async function refreshMarketActivity(apiKey: string): Promise<MarketActivitySnapshot | undefined> {
-  try {
-    currentMarketActivity = await new CoinGeckoMarketActivitySource({ apiKey }).getLatest();
-  } catch (error) {
-    logWarn(`Market activity data unavailable: ${messageFrom(error)}`);
-  }
-
-  return currentMarketActivity;
-}
-
 async function syncGlasses(hudText: HudText): Promise<void> {
-  currentHudText = hudText;
-  const nextHudLayoutKey = getCryptoHudLayoutKey(hudText);
-
-  if (!evenBridge) {
+  if (!display) return;
+  const coins = getWatchlistPage(watchlist, page);
+  if (!snapshot || !keyStore.load() || !coins.length) {
+    await display.show(hudText);
     return;
   }
+  await display.show(hudText, {
+    quotes: presentQuotes(coins, snapshot.assets),
+    score: snapshot.marketActivity?.score,
+    label: formatLocalTime(snapshot.updatedAt) + '   ' + (page + 1) + '/' + getWatchlistPageCount(watchlist),
+  });
+}
 
-  if (!glassesPageCreated) {
-    const result = await createCryptoHudPage(evenBridge, hudText);
-    glassesPageCreated = result === 0;
-    currentHudLayoutKey = glassesPageCreated ? nextHudLayoutKey : null;
-    updateBridgeStatus(glassesPageCreated ? 'Glasses HUD created.' : `Glasses HUD create failed: ${result}`);
-
-    if (!glassesPageCreated) {
-      const rebuilt = await rebuildCryptoHudPage(evenBridge, hudText);
-      glassesPageCreated = rebuilt;
-      currentHudLayoutKey = rebuilt ? nextHudLayoutKey : null;
-      updateBridgeStatus(rebuilt ? 'Glasses HUD rebuilt.' : `Glasses HUD create failed: ${result}`);
-    }
-
-    if (glassesPageCreated) {
-      await updateCryptoHudPage(evenBridge, hudText);
-    }
-    return;
+void connect();
+void loadCatalog();
+void refreshPrice();
+const timer = window.setInterval(() => {
+  if (keyStore.load()) void refreshPrice();
+}, REFRESH_INTERVAL_MS);
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) {
+    pageClosed = true;
+    window.clearInterval(timer);
+    display?.dispose();
+    unsubscribeEvenHubEvents?.();
   }
-
-  if (currentHudLayoutKey !== nextHudLayoutKey) {
-    const rebuilt = await rebuildCryptoHudPage(evenBridge, hudText);
-    currentHudLayoutKey = rebuilt ? nextHudLayoutKey : currentHudLayoutKey;
-    updateBridgeStatus(rebuilt ? 'Glasses HUD rebuilt.' : 'Glasses HUD rebuild failed.');
-    if (rebuilt) {
-      await updateCryptoHudPage(evenBridge, hudText);
-    }
-    return;
-  }
-
-  await updateCryptoHudPage(evenBridge, hudText);
-}
-
-function renderState(state: CryptoAppState): void {
-  currentHudText = state.hudText;
-  elements.message.textContent = state.message;
-}
-
-function updateBridgeStatus(message: string): void {
-  if (elements.bridgeStatus) {
-    elements.bridgeStatus.textContent = message;
-  }
-}
-
-function areWatchlistsEqual(first: WatchlistCoin[], second: WatchlistCoin[]): boolean {
-  return JSON.stringify(first) === JSON.stringify(second);
-}
-
-function messageFrom(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function logInfo(message: string): void {
-  console.info(`[even-crypto] ${message}`);
-}
-
-function logWarn(message: string): void {
-  console.warn(`[even-crypto] ${message}`);
-}
-
-function logError(message: string, error: unknown): void {
-  console.error(`[even-crypto] ${message}: ${messageFrom(error)}`);
-}
-
-function renderCoinSearchResults(): void {
-  const results = searchCoinCatalog(coinCatalog, elements.coinSearchInput.value, watchlistStore.load());
-
-  elements.resultsList.replaceChildren(...results.map(buildCoinResultElement));
-}
-
-function renderWatchlistControls(): void {
-  const watchlist = watchlistStore.load();
-
-  elements.watchlistList.replaceChildren(...watchlist.map((coin, index) => buildWatchlistElement(coin, index, watchlist.length)));
-  elements.firstFourNote.hidden = watchlist.length <= 4;
-}
-
-function buildCurrentWatchlistPageState(): CryptoAppState {
-  const apiKey = keyStore.load();
-  const watchlist = watchlistStore.load();
-  currentWatchlistPageIndex = normalizeWatchlistPageIndex(currentWatchlistPageIndex, watchlist);
-
-  if (!apiKey) {
-    return buildMissingKeyState();
-  }
-
-  if (watchlist.length === 0) {
-    return buildEmptyWatchlistState();
-  }
-
-  if (latestSnapshot) {
-    return buildSnapshotState(getCurrentSnapshotPage(latestSnapshot), getCurrentPageContext(watchlist));
-  }
-
-  return buildLoadingState(getCurrentWatchlistPage(watchlist), getCurrentPageContext(watchlist));
-}
-
-function getCurrentWatchlistPage(watchlist = watchlistStore.load()): WatchlistCoin[] {
-  return getWatchlistPage(watchlist, currentWatchlistPageIndex);
-}
-
-function getCurrentSnapshotPage(snapshot: CryptoWatchlistSnapshot): CryptoWatchlistSnapshot {
-  const assetsByCoinId = new Map(snapshot.assets.map((asset) => [asset.coin.id, asset]));
-  const orderedAssets: CryptoWatchlistSnapshot['assets'] = [];
-
-  for (const coin of watchlistStore.load()) {
-    const asset = assetsByCoinId.get(coin.id);
-
-    if (asset) {
-      orderedAssets.push(asset);
-    }
-  }
-
-  return {
-    ...snapshot,
-    assets: getWatchlistPage(orderedAssets, currentWatchlistPageIndex),
-  };
-}
-
-function getCurrentPageContext(watchlist = watchlistStore.load()): HudPageContext {
-  return {
-    currentPage: normalizeWatchlistPageIndex(currentWatchlistPageIndex, watchlist),
-    totalPages: getWatchlistPageCount(watchlist),
-  };
-}
-
-function buildCoinResultElement(coin: WatchlistCoin): HTMLLIElement {
-  const item = document.createElement('li');
-  item.className = 'coin-result';
-
-  const label = document.createElement('span');
-  label.textContent = `${coin.symbol} - ${coin.name}`;
-
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = 'Add';
-  button.dataset.action = 'add-coin';
-  button.dataset.coinId = coin.id;
-
-  item.append(label, button);
-  return item;
-}
-
-function buildWatchlistElement(coin: WatchlistCoin, index: number, watchlistLength: number): HTMLLIElement {
-  const item = document.createElement('li');
-  item.className = 'watchlist-chip';
-  item.dataset.role = 'watchlist-chip';
-  item.dataset.coinId = coin.id;
-
-  const label = document.createElement('span');
-  label.textContent = `${coin.symbol} - ${coin.name}`;
-
-  const actions = document.createElement('div');
-  actions.className = 'chip-actions';
-  actions.append(
-    buildWatchlistButton('move-coin-up', coin.id, 'Up', index === 0),
-    buildWatchlistButton('move-coin-down', coin.id, 'Down', index === watchlistLength - 1),
-    buildWatchlistButton('remove-coin', coin.id, 'Remove', false),
-  );
-
-  item.append(label, actions);
-  return item;
-}
-
-function buildWatchlistButton(action: string, coinId: string, label: string, disabled: boolean): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  button.dataset.action = action;
-  button.dataset.coinId = coinId;
-  button.disabled = disabled;
-  return button;
-}
-
-function renderShell(container: HTMLElement) {
-  container.innerHTML = `
-    <section class="workspace">
-      <div class="panel">
-        <p class="eyebrow">Crypto Hub</p>
-
-        <form class="key-form">
-          <div class="actions">
-            <label for="coingecko-key">CoinGecko API key</label>
-            <input id="coingecko-key" name="coingecko-key" type="password" autocomplete="off" placeholder="Paste your CoinGecko key" />
-            <button type="submit">Save key</button>
-            <div class="help">
-              <span>CoinGecko API key required</span>
-              <span>Default refresh: 5 minutes</span>
-              <span>Market activity by CoinGecko</span>
-            </div>
-          </div>
-          <label for="coin-search">Add coin</label>
-          <input id="coin-search" name="coin-search" type="text" autocomplete="off" placeholder="Search by symbol, name, or id" />
-          <ul class="coin-results" data-role="coin-results"></ul>
-          <div class="watchlist-editor">
-            <div class="watchlist-title">
-              <span>Watchlist</span>
-              <div class="watchlist-actions">
-                <button type="button" data-action="refresh-watchlist">Refresh watchlist</button>
-                <button type="button" data-action="clear">Clear</button>
-              </div>
-            </div>
-            <ul class="watchlist-list" data-role="watchlist-list"></ul>
-            <p class="first-four-note" data-role="first-four-note" hidden>Swipe up/down on glasses to page through four coins at a time.</p>
-          </div>
-        </form>
-        <p class="message" data-role="message"></p>
-      </div>
-
-      <section class="preview-area" aria-label="Glasses layout guide">
-        <div class="screen">
-          <div class="hud-card hud-guide">
-            <div class="hud-guide-region hud-guide-watchlist" data-role="preview-watchlist-region">
-              <span class="hud-guide-kicker">Left</span>
-              <span class="hud-guide-title">Watchlist</span>
-              <span class="hud-guide-detail">Selected coins and prices</span>
-              <div class="hud-guide-list" aria-hidden="true">
-                <span>BTC</span>
-                <span>ETH</span>
-                <span>SOL</span>
-                <span>IP</span>
-              </div>
-            </div>
-            <div class="hud-guide-region hud-guide-status" data-role="preview-status-region">
-              <span class="hud-guide-kicker">Upper right</span>
-              <span class="hud-guide-title">Live status</span>
-              <span class="hud-guide-detail">Last update and page</span>
-            </div>
-            <div class="hud-guide-region hud-guide-momentum" data-role="preview-momentum-region">
-              <span class="hud-guide-kicker">Lower right</span>
-              <span class="hud-guide-title">Market momentum</span>
-              <span class="hud-guide-detail">Quiet to active</span>
-            </div>
-          </div>
-        </div>
-      </section>
-    </section>
-  `;
-
-  const apiKeyInput = container.querySelector<HTMLInputElement>('#coingecko-key');
-  const coinSearchInput = container.querySelector<HTMLInputElement>('#coin-search');
-  const form = container.querySelector<HTMLFormElement>('.key-form');
-  const clearButton = container.querySelector<HTMLButtonElement>('[data-action="clear"]');
-  const refreshWatchlistButton = container.querySelector<HTMLButtonElement>('[data-action="refresh-watchlist"]');
-  const resultsList = container.querySelector<HTMLElement>('[data-role="coin-results"]');
-  const watchlistList = container.querySelector<HTMLElement>('[data-role="watchlist-list"]');
-  const firstFourNote = container.querySelector<HTMLElement>('[data-role="first-four-note"]');
-  const bridgeStatus = container.querySelector<HTMLElement>('[data-role="bridge"]');
-  const message = container.querySelector<HTMLElement>('[data-role="message"]');
-  const previewWatchlistRegion = container.querySelector<HTMLElement>('[data-role="preview-watchlist-region"]');
-  const previewStatusRegion = container.querySelector<HTMLElement>('[data-role="preview-status-region"]');
-  const previewMomentumRegion = container.querySelector<HTMLElement>('[data-role="preview-momentum-region"]');
-
-  if (
-    !apiKeyInput ||
-    !coinSearchInput ||
-    !form ||
-    !clearButton ||
-    !refreshWatchlistButton ||
-    !resultsList ||
-    !watchlistList ||
-    !firstFourNote ||
-    !message ||
-    !previewWatchlistRegion ||
-    !previewStatusRegion ||
-    !previewMomentumRegion
-  ) {
-    throw new Error('Failed to render app shell');
-  }
-
-  const savedKey = keyStore.load();
-  if (savedKey) {
-    apiKeyInput.value = savedKey;
-  }
-
-  return {
-    apiKeyInput,
-    coinSearchInput,
-    form,
-    clearButton,
-    refreshWatchlistButton,
-    resultsList,
-    watchlistList,
-    firstFourNote,
-    bridgeStatus,
-    message,
-    previewWatchlistRegion,
-    previewStatusRegion,
-    previewMomentumRegion,
-  };
-}
+});

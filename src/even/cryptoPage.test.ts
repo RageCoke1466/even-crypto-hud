@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildCryptoHudPage, buildCryptoHudUpdates, getCryptoHudLayoutKey } from './cryptoPage';
+import { buildCryptoHudPage, buildCryptoHudUpdates } from './cryptoPage';
 
 const hudText = {
   timestamp: 'LAST UPDATED 14:32',
-  rows: ['BTC   $67,412', 'ETH    $3,540', 'SOL      $172', 'XRP     $2.41'] as [
-    string,
-    string,
-    string,
-    string,
-  ],
+  rows: ['BTC   $67,412', 'ETH    $3,540', 'SOL      $172', 'XRP     $2.41'] as [string, string, string, string],
   activityGauge: 'QUIET \\---^---/ ACTIVE',
 };
 
@@ -47,8 +42,8 @@ describe('buildCryptoHudPage', () => {
     });
     expect(timestamp).toMatchObject({
       containerID: 2,
-      xPosition: 314,
-      yPosition: 82,
+      xPosition: 48,
+      yPosition: 39,
       width: 214,
       height: 38,
       content: 'LAST UPDATED 14:32',
@@ -72,16 +67,18 @@ describe('buildCryptoHudPage', () => {
     expect(activityGauge).toMatchObject({
       containerID: 7,
       xPosition: 300,
-      yPosition: 193,
+      yPosition: 39,
       width: 228,
       height: 32,
       content: 'QUIET \\---^---/ ACTIVE',
     });
-    expect(activityGauge?.yPosition).toBe(row4?.yPosition);
+    expect(activityGauge!.yPosition! + activityGauge!.height!).toBeLessThanOrEqual(row1!.yPosition!);
+    expect(timestamp!.yPosition! + timestamp!.height!).toBeLessThanOrEqual(row1!.yPosition!);
+    expect(timestamp!.xPosition! + timestamp!.width!).toBeLessThanOrEqual(activityGauge!.xPosition!);
     expect(page.textObject?.map((container) => container.content).join(' ')).not.toContain('24h');
   });
 
-  it('keeps the activity gauge in the lower-right slot on short pages', () => {
+  it('keeps the activity gauge in the header on short pages', () => {
     const page = buildCryptoHudPage({
       timestamp: 'LAST UPDATED 14:32',
       rows: ['DOGE    $1.00', 'ADA     $1.00', '', ''],
@@ -89,12 +86,12 @@ describe('buildCryptoHudPage', () => {
     });
 
     expect(page.textObject?.find((container) => container.containerName === 'activityGauge')).toMatchObject({
-      yPosition: 193,
+      yPosition: 39,
       content: 'QUIET \\---^---/ ACTIVE',
     });
   });
 
-  it('keeps the activity gauge in the lower-right slot on single-token pages', () => {
+  it('keeps the activity gauge in the header on single-token pages', () => {
     const page = buildCryptoHudPage({
       timestamp: 'LAST 14:32 P2/2',
       rows: ['DOGE    $1.00', '', '', ''],
@@ -105,10 +102,10 @@ describe('buildCryptoHudPage', () => {
     const activityGauge = page.textObject?.find((container) => container.containerName === 'activityGauge');
 
     expect(activityGauge).toMatchObject({
-      yPosition: 193,
+      yPosition: 39,
       content: 'QUIET \\---^---/ ACTIVE',
     });
-    expect(activityGauge?.yPosition).not.toBe(timestamp?.yPosition);
+    expect(activityGauge?.yPosition).toBe(timestamp?.yPosition);
   });
 
   it('uses the root card as the only event capture container', () => {
@@ -218,25 +215,5 @@ describe('buildCryptoHudUpdates', () => {
       contentLength: 24,
       content: '                        ',
     });
-  });
-});
-
-describe('getCryptoHudLayoutKey', () => {
-  it('uses a stable layout key across watchlist pages', () => {
-    expect(getCryptoHudLayoutKey(hudText)).toBe('fixed-layout');
-    expect(
-      getCryptoHudLayoutKey({
-        timestamp: 'LAST UPDATED 14:32',
-        rows: ['DOGE    $1.00', 'ADA     $1.00', '', ''],
-        activityGauge: 'QUIET \\---^---/ ACTIVE',
-      }),
-    ).toBe('fixed-layout');
-    expect(
-      getCryptoHudLayoutKey({
-        timestamp: 'LAST 14:32 P2/2',
-        rows: ['DOGE    $1.00', '', '', ''],
-        activityGauge: 'QUIET \\---^---/ ACTIVE',
-      }),
-    ).toBe('fixed-layout');
   });
 });
