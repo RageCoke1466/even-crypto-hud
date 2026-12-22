@@ -4,7 +4,9 @@ export interface CoinCatalogEntry {
   name: string;
 }
 
-export type WatchlistCoin = CoinCatalogEntry;
+export interface WatchlistCoin extends CoinCatalogEntry {
+  pinned?: boolean;
+}
 
 export const DEFAULT_WATCHLIST: WatchlistCoin[] = [
   { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
@@ -64,6 +66,12 @@ export function addCoinToWatchlist(watchlist: WatchlistCoin[], coin: WatchlistCo
 
 export function removeWatchlistCoin(watchlist: WatchlistCoin[], coinId: string): WatchlistCoin[] {
   return watchlist.filter((coin) => coin.id !== coinId);
+}
+
+export function togglePin(watchlist: WatchlistCoin[], coinId: string): WatchlistCoin[] {
+  return watchlist.map(({ pinned, ...coin }) =>
+    coin.id === coinId && !pinned ? { ...coin, pinned: true } : coin,
+  );
 }
 
 export function moveWatchlistCoin(
@@ -166,11 +174,17 @@ function parseLegacySymbols(value: string): WatchlistCoin[] {
 function normalizeWatchlist(watchlist: WatchlistCoin[]): WatchlistCoin[] {
   const seen = new Set<string>();
   const normalized: WatchlistCoin[] = [];
+  let hasPin = false;
 
   for (const coin of watchlist) {
     if (!seen.has(coin.id)) {
       seen.add(coin.id);
-      normalized.push(normalizeCoin(coin));
+      const entry: WatchlistCoin = normalizeCoin(coin);
+      if (coin.pinned === true && !hasPin) {
+        entry.pinned = true;
+        hasPin = true;
+      }
+      normalized.push(entry);
     }
   }
 

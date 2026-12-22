@@ -60,7 +60,7 @@ function formatActivityGauge(score: number): string {
   return `QUIET \\${ticks}/ ACTIVE`;
 }
 
-function formatUsd(value: number): string {
+export function formatUsd(value: number): string {
   const isSubDollar = value < 1;
   const minimumFractionDigits = isSubDollar ? 4 : 2;
   const maximumFractionDigits = isSubDollar ? 8 : 2;
@@ -73,7 +73,7 @@ function formatUsd(value: number): string {
   }).format(value);
 }
 
-function formatLocalTime(date: Date): string {
+export function formatLocalTime(date: Date): string {
   return new Intl.DateTimeFormat('en-US', {
     hour: '2-digit',
     minute: '2-digit',

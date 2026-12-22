@@ -14,9 +14,9 @@ describe('CoinGeckoPriceSource', () => {
     const fetchFn = vi.fn(async () =>
       new Response(
         JSON.stringify({
-          bitcoin: { usd: 67412.42 },
-          ethereum: { usd: 3540.12 },
-          solana: { usd: 172.4 },
+          bitcoin: { usd: 67412.42, usd_24h_change: -1.23 },
+          ethereum: { usd: 3540.12, usd_24h_change: 0 },
+          solana: { usd: 172.4, usd_24h_change: null },
           ripple: { usd: 2.41 },
         }),
         {
@@ -35,7 +35,7 @@ describe('CoinGeckoPriceSource', () => {
     const snapshot = await source.getPrices(watchlist);
 
     expect(fetchFn).toHaveBeenCalledWith(
-      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin%2Cethereum%2Csolana%2Cripple&vs_currencies=usd&precision=full&x_cg_demo_api_key=cg_demo_123',
+      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin%2Cethereum%2Csolana%2Cripple&vs_currencies=usd&precision=full&include_24hr_change=true&x_cg_demo_api_key=cg_demo_123',
     );
     expect(snapshot).toEqual({
       quoteSymbol: 'USD',
@@ -43,14 +43,14 @@ describe('CoinGeckoPriceSource', () => {
         {
           coin: { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
           quoteSymbol: 'USD',
-          price: 67412.42,
+          price: 67412.42, change24h: -1.23,
           updatedAt: new Date('2026-06-07T21:32:00.000Z'),
           provider: 'coingecko',
         },
         {
           coin: { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
           quoteSymbol: 'USD',
-          price: 3540.12,
+          price: 3540.12, change24h: 0,
           updatedAt: new Date('2026-06-07T21:32:00.000Z'),
           provider: 'coingecko',
         },
