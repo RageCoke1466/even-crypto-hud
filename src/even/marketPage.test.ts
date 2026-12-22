@@ -21,12 +21,15 @@ function setup() {
     textContainerUpgrade: vi.fn(async (_update: unknown) => true),
     updateImageRawData: vi.fn(async (_image: { containerName: string }) => ImageRawDataUpdateResult.success),
   };
-  const draw = vi.fn(() => [137, 80, 78, 71]);
+  const draw = vi.fn((_region: string, _frame: MarketFrame, _ms: number) => [137, 80, 78, 71]);
   const display = createDisplay(bridge as unknown as EvenAppBridge, vi.fn(), draw);
   return { display, bridge, draw };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe('G2 market display', () => {
   it('allocates non-overlapping primary, secondary and wave regions and one input target', () => {
@@ -45,6 +48,51 @@ describe('G2 market display', () => {
     }
   });
 
+  it.each([
+    ['simulator', 30],
+    ['production', 10],
+  ])('paces wave frames in %s from draw start, including bridge latency', async (mode, fps) => {
+    vi.stubEnv('MODE', mode);
+    const { display, bridge, draw } = setup();
+    await display.show(hud, frame);
+    draw.mockClear();
+    bridge.updateImageRawData.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return ImageRawDataUpdateResult.success;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const calls = draw.mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(fps - 1);
+    expect(calls.length).toBeLessThanOrEqual(fps);
+    expect(calls.every(([name]) => name === 'wave')).toBe(true);
+    expect(calls.at(-1)![2]).toBeGreaterThanOrEqual(1000 - 1000 / fps);
+    display.dispose();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps one wave in flight and gives a page turn priority over delayed frames', async () => {
+    vi.stubEnv('MODE', 'simulator');
+    const { display, bridge } = setup();
+    await display.show(hud, frame);
+    bridge.updateImageRawData.mockClear();
+    bridge.updateImageRawData.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return ImageRawDataUpdateResult.success;
+    });
+    await vi.advanceTimersByTimeAsync(80);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
+    const pageTurn = display.show(hud, { ...frame, label: '14:32   2/2', quotes: frame.quotes.slice(0, 1) });
+    await vi.advanceTimersByTimeAsync(190);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(25);
+    await pageTurn;
+    expect(bridge.updateImageRawData.mock.calls.map(([image]) => image.containerName)).toEqual([
+      'wave', 'secondary', 'timestamp',
+    ]);
+    display.dispose();
+  });
+
   it('only redraws the side panel when paging and stops animation outside the foreground', async () => {
     const { display, bridge } = setup();
     await display.show(hud, frame);
@@ -55,7 +103,7 @@ describe('G2 market display', () => {
     expect(names()).toEqual(['secondary', 'timestamp']);
     expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(500);
-    expect(names().slice(2)).toEqual(['wave', 'wave']);
+    expect(names().slice(2)).toEqual(Array(5).fill('wave'));
     display.setActive(false);
     const count = names().length;
     await vi.advanceTimersByTimeAsync(1500);

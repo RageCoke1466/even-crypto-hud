@@ -1,113 +1,49 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
+import { createServer } from 'vite';
 
-const DEV_URL = 'http://127.0.0.1:5173/';
-const SIMULATOR_URL = 'http://localhost:5173/';
 const AUTOMATION_PORT = '9898';
-const READY_TIMEOUT_MS = 30_000;
 const pnpmCommand = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 
-let viteProcess;
+let viteServer;
 let simulatorProcess;
 let shuttingDown = false;
 
 async function main() {
-  viteProcess = spawnChild(
-    pnpmCommand,
-    ['exec', 'vite', '--host', '127.0.0.1', '--port', '5173', '--strictPort'],
-    'Vite',
-  );
-
-  await waitForDevServer();
-
-  simulatorProcess = spawnChild(
-    pnpmCommand,
-    ['exec', 'evenhub-simulator', SIMULATOR_URL, '--automation-port', AUTOMATION_PORT],
-    'EvenHub simulator',
-  );
-}
-
-function spawnChild(command, args, label) {
-  const child = spawn(command, args, {
-    env: process.env,
-    stdio: 'inherit',
+  viteServer = await createServer({
+    mode: 'simulator',
+    server: { host: '127.0.0.1', port: 5173, strictPort: false },
   });
-
-  child.on('error', (error) => {
-    if (!shuttingDown) {
-      console.error(`[simulator] ${label} failed to start: ${error.message}`);
-      void shutdown(1);
-    }
-  });
-
-  child.on('close', (code, signal) => {
-    if (shuttingDown) {
-      return;
-    }
-
-    if (child === viteProcess && !simulatorProcess) {
-      console.error(`[simulator] ${label} exited before the dev server was ready.`);
-      void shutdown(code ?? signalToExitCode(signal));
-      return;
-    }
-
-    if (child === viteProcess) {
-      console.error(`[simulator] ${label} exited; stopping simulator.`);
-      void shutdown(code ?? signalToExitCode(signal));
-      return;
-    }
-
-    void shutdown(code ?? signalToExitCode(signal));
-  });
-
-  return child;
-}
-
-async function waitForDevServer() {
-  const startedAt = Date.now();
-
-  while (Date.now() - startedAt < READY_TIMEOUT_MS) {
-    if (viteProcess.exitCode !== null) {
-      throw new Error('Vite exited before the dev server was ready.');
-    }
-
-    try {
-      const response = await fetch(DEV_URL, { method: 'HEAD' });
-
-      if (response.ok) {
-        return;
-      }
-    } catch {
-      // Vite is still starting.
-    }
-
-    await delay(250);
+  await viteServer.listen();
+  const address = viteServer.httpServer?.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Could not determine the Vite server port.');
   }
 
-  throw new Error(`Timed out waiting for ${DEV_URL}`);
+  const url = `http://localhost:${address.port}/`;
+  console.log(`[simulator] Starting EvenHub simulator at ${url}`);
+  simulatorProcess = spawn(
+    pnpmCommand,
+    ['exec', 'evenhub-simulator', url, '--automation-port', AUTOMATION_PORT],
+    { stdio: 'inherit' },
+  );
+  simulatorProcess.on('error', (error) => {
+    console.error(`[simulator] EvenHub simulator failed to start: ${error.message}`);
+    void shutdown(1);
+  });
+  simulatorProcess.on('close', (code, signal) => {
+    void shutdown(code ?? (signal ? 1 : 0));
+  });
 }
 
 async function shutdown(exitCode) {
-  if (shuttingDown) {
-    return;
-  }
-
+  if (shuttingDown) return;
   shuttingDown = true;
-  stopChild(simulatorProcess);
-  stopChild(viteProcess);
-  await delay(250);
-  process.exit(exitCode);
-}
-
-function stopChild(child) {
-  if (child && child.exitCode === null && !child.killed) {
-    child.kill('SIGTERM');
+  if (simulatorProcess?.exitCode === null && !simulatorProcess.killed) {
+    simulatorProcess.kill('SIGTERM');
   }
-}
-
-function signalToExitCode(signal) {
-  return signal ? 1 : 0;
+  await viteServer?.close();
+  process.exitCode = exitCode;
 }
 
 process.once('SIGINT', () => {

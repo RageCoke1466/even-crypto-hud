@@ -13,7 +13,9 @@ import { createPainter, regions, type MarketFrame, type Region } from './marketI
 
 export type { MarketFrame } from './marketImages';
 
-const FRAME_DELAY_MS = 200;
+// The local simulator has no Bluetooth hop. Keep the SDK's 100 ms cadence on devices.
+const DEVICE_FRAME_MS = 100;
+const SIMULATOR_FRAME_MS = 1000 / 30;
 
 export function buildMarketPage() {
   return new CreateStartUpPageContainer({
@@ -46,6 +48,7 @@ export function createDisplay(
   warn: (message: string) => void,
   draw: Draw = createPainter(),
 ) {
+  const frameInterval = import.meta.env.MODE === 'simulator' ? SIMULATOR_FRAME_MS : DEVICE_FRAME_MS;
   let layout: Layout | null = null;
   let active = true;
   let needsRebuild = false;
@@ -95,6 +98,7 @@ export function createDisplay(
           try {
             await ensureLayout('market', buildMarketPage);
             if (!current()) return;
+            const frameStart = performance.now();
             if (animation) {
               await send('wave', frame);
             } else {
@@ -115,9 +119,11 @@ export function createDisplay(
               previous = frame;
             }
             if (current() && frame.score !== undefined) {
+              // Count drawing and transfer time toward the interval. Never queue catch-up frames.
+              const elapsed = animation ? performance.now() - frameStart : 0;
               timer = setTimeout(() => {
                 void schedule(true);
-              }, FRAME_DELAY_MS);
+              }, Math.max(0, Math.ceil(frameInterval - elapsed)));
             }
             return;
           } catch {
