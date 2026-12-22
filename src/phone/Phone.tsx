@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatLocalTime } from '../formatters/priceFormatter';
 import { presentQuotes } from '../formatters/quotes';
@@ -8,6 +8,9 @@ import {
   addCoinToWatchlist, moveWatchlistCoin, removeWatchlistCoin, searchCoinCatalog, setCoinPinned,
   type CoinCatalogEntry, type WatchlistCoin, type WatchlistEdit,
 } from '../settings/watchlistStore';
+import logo from '../../assets/logo/crypto-hud-logo.png';
+import { PRICE_REFRESH_MINUTES } from '../app';
+import { Settings } from './Settings';
 import { Preview } from './Preview';
 
 interface PhoneProps {
@@ -101,76 +104,46 @@ function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
   </section>;
 }
 
-const demoAddress = 'www.coingecko.com/en/api/pricing';
-
-function DemoKeyGuide() {
-  const [copyStatus, setCopyStatus] = useState('');
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText('https://' + demoAddress);
-      setCopyStatus('Copied. Paste the link in your browser.');
-    } catch {
-      setCopyStatus('Copy the address manually or type it in your browser.');
-    }
-  }
-
-  return <details className="key-guide" onToggle={event => {
-    if (!event.currentTarget.open) setCopyStatus('');
-  }}>
-    <summary>How to get a free Demo key</summary>
-    <ol>
-      <li>Open this page in your browser. Choose the free <strong>Demo</strong> plan and sign in or create an account.
-        <div>
-          <span>{demoAddress}</span>
-          <button type="button" onClick={copyLink}>Copy link</button>
-        </div>
-        <p role="status">{copyStatus}</p>
-      </li>
-      <li>In the <strong>Developer Dashboard</strong>, open <strong>API Keys</strong> and select <strong>+ Add New Key</strong>.</li>
-      <li>Copy your key, return here and paste it above. Tap <strong>Save key</strong>. Keep your key private.</li>
-    </ol>
-  </details>;
-}
-
 function Phone(props: PhoneProps) {
-  const {snapshot, page, watchlist, hasKey, failed, onKey} = props;
+  const {snapshot, page, watchlist, hasKey, failed} = props;
   const [settings, setSettings] = useState(false);
+  const gear = useRef<HTMLButtonElement>(null);
+  const wasInSettings = useRef(false);
   const visible = getWatchlistPage(watchlist, page);
+
+  useLayoutEffect(() => {
+    if (!settings && wasInSettings.current) gear.current?.focus();
+    wasInSettings.current = settings;
+  }, [settings]);
+
   return <>
-    <header>
-      <h1><span className="logo" aria-hidden="true"><i/><i/><i/><i/><i/></span>Crypto HUD</h1>
-      <button className="source" aria-expanded={!hasKey || settings} disabled={!hasKey}
-        onClick={() => setSettings(!settings)}>CoinGecko {hasKey && (settings ? '⌃' : '⌄')}</button>
-    </header>
-    <Preview quotes={presentQuotes(visible, snapshot?.assets ?? [])} timestamp={snapshot ? formatLocalTime(snapshot.updatedAt) : undefined}
-      score={snapshot?.marketActivity?.score} page={page} pages={getWatchlistPageCount(watchlist)}
-      onPage={props.onPage} hasKey={hasKey} failed={failed} />
-    {(!hasKey || settings) && <form className="key-form" onSubmit={event => {
-      event.preventDefault();
-      const key = String(new FormData(event.currentTarget).get('key') ?? '').trim();
-      if (key) {
-        event.currentTarget.reset();
-        setSettings(false);
-        onKey(key);
-      }
-    }}>
-      <label htmlFor="coingecko-key">CoinGecko Demo API key</label>
-      <div>
-        <input id="coingecko-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} name="key" required
-          placeholder={hasKey ? 'Replace saved key' : 'Paste your key'} />
-        <button type="submit">Save key</button>
+    <Activity mode={settings ? 'hidden' : 'visible'}>
+      <div className="watchlist-page">
+        <header>
+          <h1><img className="logo" src={logo} width="36" height="36" alt="" />Crypto HUD</h1>
+          <button ref={gear} className="icon-button gear" aria-label="Settings" onClick={() => setSettings(true)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="23" height="23" fill="none"
+              stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round">
+              <path d="M10.4 2h3.2l.6 2.3 1.7.7 2.05-1.2 2.25 2.25L19 8.1l.7 1.7 2.3.6v3.2l-2.3.6-.7 1.7 1.2 2.05-2.25 2.25L15.9 19l-1.7.7-.6 2.3h-3.2l-.6-2.3-1.7-.7-2.05 1.2-2.25-2.25L5 15.9l-.7-1.7-2.3-.6v-3.2l2.3-.6.7-1.7-1.2-2.05L6.05 3.8 8.1 5l1.7-.7Z" />
+              <circle cx="12" cy="12" r="3.4" />
+            </svg>
+          </button>
+        </header>
+        <Preview quotes={presentQuotes(visible, snapshot?.assets ?? [])}
+          timestamp={snapshot ? formatLocalTime(snapshot.updatedAt) : undefined}
+          score={snapshot?.marketActivity?.score} page={page} pages={getWatchlistPageCount(watchlist)}
+          onPage={props.onPage} hasKey={hasKey} failed={failed} onSetup={() => setSettings(true)} />
+        <Watchlist {...props} />
+        <aside>
+          <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
+          {props.notice && <p role="status">{props.notice}</p>}
+          <div><span>Market activity by CoinGecko · {PRICE_REFRESH_MINUTES} min</span>
+            <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
+          </div>
+        </aside>
       </div>
-      <DemoKeyGuide />
-      {hasKey && <button type="button" data-action="clear" onClick={() => {onKey(''); setSettings(false);}}>Clear saved key</button>}
-    </form>}
-    <Watchlist {...props} />
-    <aside>
-      <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
-      {props.notice && <p role="status">{props.notice}</p>}
-      <div><span>Market activity by CoinGecko · 5 min</span>
-        <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
-      </div>
-    </aside>
+    </Activity>
+    {settings && <Settings hasKey={hasKey} onKey={props.onKey} notice={props.notice} onBack={() => setSettings(false)} />}
   </>;
 }
 

@@ -27,12 +27,10 @@ header, .section-title, .assets li, .results li, aside div {
 }
 header { height: 62px }
 h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center; gap: 10px }
-.logo { display: flex; align-items: center; gap: 2px }
-.logo i { width: 3px; height: 7px; border-radius: 3px; background: var(--accent) }
-.logo i:nth-child(2) { height: 15px }
-.logo i:nth-child(3) { height: 23px }
-.logo i:nth-child(4) { height: 12px }
-.source { font-size: 13px; color: var(--sub) }
+.logo { border-radius: 10px; outline: 1px solid var(--line); outline-offset: -1px }
+.icon-button { display: grid; place-items: center; color: var(--ink) }
+.icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.gear { margin-right: -9px }
 .optic {
   background: #030e07; color: #a2ffaf; border-radius: 15px;
   aspect-ratio: 2; container-type: inline-size; overflow: hidden;
@@ -40,6 +38,8 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 }
 .empty-hud { height: 50cqw; display: grid; place-content: center; gap: 3cqw; text-align: center; font-size: 3.7cqw; color: #80dd94 }
 .empty-hud strong { font-size: 5.45cqw; color: #b4ffbf }
+.empty-hud button { padding: 0 16px; background: #173523; color: #a2ffaf; font: 550 14px/1.3 -apple-system, BlinkMacSystemFont, sans-serif }
+.empty-hud button:active:not(:disabled) { background: #245035 }
 .quotes { height: 36.7cqw; padding: 3cqw 6cqw 0; display: grid; grid-template-columns: 1fr 1fr }
 .quotes.solo { grid-template-columns: 1fr; text-align: center }
 .primary, .secondary, .mini { display: flex; flex-direction: column; min-width: 0; justify-content: center }
@@ -64,11 +64,24 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .pager div button { color: var(--ink); font-size: 23px }
 .pager i { width: 5px; height: 5px; border-radius: 4px; background: var(--sub); opacity: .4 }
 .pager i.active { width: 14px; background: var(--accent); opacity: 1 }
-.key-form { padding: 14px 0; border-bottom: 1px solid var(--line) }
-.key-form label { font-weight: 550 }
-.key-form div, .search { display: flex; align-items: center; gap: 10px; margin-top: 8px }
+.settings header { justify-content: start; gap: 4px; border-bottom: 1px solid var(--line) }
+.settings .icon-button { margin-left: -10px }
+.settings h2 { margin: 24px 0 12px }
+.settings dl { margin: 0 0 26px; padding: 0 15px; background: var(--soft); border-radius: 14px }
+.settings dl div, .key-label { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.settings dl div { min-height: 51px }
+.settings dl div + div { border-top: 1px solid var(--line) }
+.settings dt, .settings > p { color: var(--sub) }
+.settings dd { margin: 0; font-weight: 550; text-align: right }
+.key-label { margin-bottom: 12px }
+.key-label label { font-size: 17px; letter-spacing: -.4px; font-weight: 650 }
+.key-label span { white-space: nowrap; border-radius: 7px; background: var(--soft); color: var(--sub); padding: 4px 8px; font-size: 12px; font-weight: 550 }
+.key-label .saved { background: var(--tint); color: var(--accent) }
+.key-guide div, .search { display: flex; align-items: center; gap: 10px; margin-top: 8px }
 .key-form input, .search { background: var(--soft); border-radius: 10px; padding-inline: 12px }
-.key-form button[type=submit] { padding: 0 14px; color: var(--bg); background: var(--accent) }
+.key-form input, .key-form > button { display: block; width: 100%; min-height: 48px }
+.key-form button[type=submit] { margin-top: 12px; color: var(--bg); background: var(--accent) }
+.key-form button[data-action="clear"] { margin-top: 16px; border-top: 1px solid var(--line); border-radius: 0 }
 .key-guide { color: var(--sub); margin-top: 4px }
 .key-guide summary { min-height: 44px; padding-block: 12px; cursor: pointer; color: var(--accent); font-weight: 550 }
 .key-guide ol { margin: 0; padding: 12px 14px 14px 32px; border-radius: 12px; background: var(--soft); line-height: 1.5 }
@@ -98,7 +111,7 @@ h2 { font-size: 19px; letter-spacing: -.5px }
 .moves { display: flex; margin-right: -8px }
 .moves button { font-size: 20px }
 .moves button:disabled { opacity: .2 }
-.moves button:last-child, .error { color: light-dark(#ad332a,#f7a699) }
+.moves button:last-child, .error, .key-form button[data-action="clear"] { color: light-dark(#ad332a,#f7a699) }
 .search { color: var(--sub) }
 .search input { color: var(--ink) }
 .results li { overflow-wrap: anywhere; gap: 12px }

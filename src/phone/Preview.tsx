@@ -10,6 +10,7 @@ interface PreviewProps {
   pages: number;
   onPage: (page: number) => void;
   hasKey: boolean;
+  onSetup: () => void;
   failed: boolean;
 }
 
@@ -66,14 +67,15 @@ function Price({price}: {price: string}) {
   </strong>;
 }
 
-export function Preview({ quotes, timestamp, page, pages, onPage, score, hasKey, failed }: PreviewProps) {
+export function Preview({ quotes, timestamp, page, pages, onPage, score, hasKey, failed, onSetup }: PreviewProps) {
   const [paused, setPaused] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
   const [primary, ...others] = quotes;
   return <section aria-label="Glasses preview">
     <div className="optic" data-role="preview">
       {!hasKey || !primary ? <div className="empty-hud">
         <strong>{hasKey ? 'Watchlist empty' : 'API key required'}</strong>
-        <span>{hasKey ? 'Add a coin below' : 'Set up CoinGecko to see prices'}</span>
+        {hasKey ? <span>Add a coin below</span> :
+          <button type="button" data-action="setup-key" onClick={onSetup}>Set up CoinGecko <span aria-hidden="true">→</span></button>}
       </div> : <>
         <div className={'quotes' + (others.length ? '' : ' solo')}>
           <div className="primary" data-role="primary">

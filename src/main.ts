@@ -7,6 +7,7 @@ import {
   buildLoadingState,
   buildMissingKeyState,
   buildSnapshotState,
+  PRICE_REFRESH_MINUTES,
   type CryptoAppState,
 } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
@@ -39,7 +40,7 @@ import {
   type WatchlistPageDirection,
 } from './settings/watchlistPaging';
 
-const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+const REFRESH_INTERVAL_MS = PRICE_REFRESH_MINUTES * 60 * 1000;
 
 const root = document.querySelector<HTMLElement>('#app');
 
