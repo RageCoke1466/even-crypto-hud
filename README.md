@@ -22,8 +22,8 @@ Shows live crypto prices on Even glasses.
 
 ## Requirements
 
-- Node.js 20+
-- pnpm 10+
+- Node.js 24 LTS
+- pnpm at the version specified by `packageManager` in `package.json`
 - Even Realities App 2.2.10 or later with Even Hub / Developer Center access
 - Even G2 paired to the phone for hardware testing
 - CoinGecko Demo API key
@@ -40,31 +40,23 @@ pnpm install
 pnpm run dev
 ```
 
-Vite runs with `--host 0.0.0.0`, so a phone on the same Wi-Fi network can open the dev server.
-
-Use the LAN URL Vite prints, for example:
-
-```text
-http://192.168.1.23:5173/
-```
-
-Do not use `localhost` on the phone; that points to the phone itself.
+The dev server listens on `127.0.0.1` by default. Open the local URL printed by Vite.
 
 ## Test On Phone
 
-Start the dev server:
+Use a trusted Wi-Fi network for phone testing. This command makes the dev server reachable over the network.
 
 ```bash
-pnpm run dev
+pnpm run dev:lan
 ```
 
-Generate an Even Hub QR code for the dev server:
+In another terminal, generate an Even Hub QR code using the network URL printed by Vite.
 
 ```bash
-pnpm exec evenhub qr --url http://<your-mac-lan-ip>:5173/
+pnpm exec evenhub qr --url http://192.168.1.23:5173/
 ```
 
-Then scan the QR code from the Even Realities App developer area and launch the app on the phone.
+Replace the example address and port with your own before running the command. Scan the QR code from the Even Realities App developer area. Stop the server with `Ctrl-C` when you finish testing.
 
 ## Simulator
 
