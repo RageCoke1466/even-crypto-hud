@@ -266,6 +266,140 @@ describe('phone UI shell', () => {
     expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
   });
 
+  const keySlot = 'even-crypto:coingecko-api-key';
+  const listSlot = 'even-crypto:watchlist';
+  const bitcoin = { id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC' };
+  const ethereum = { id: 'ethereum', name: 'Ethereum', symbol: 'ETH' };
+
+  async function delayConnection() {
+    bridgeState.hasBridge = true;
+    const { connectEvenBridge } = await import('./even/bridge');
+    let connect!: () => void;
+    vi.mocked(connectEvenBridge).mockImplementationOnce(
+      () => new Promise((resolve) => {
+        connect = () => resolve(bridgeState.bridge as unknown as Awaited<ReturnType<typeof connectEvenBridge>>);
+      }),
+    );
+    return async () => {
+      connect();
+      await flushAsyncWork();
+    };
+  }
+
+  async function click(selector: string) {
+    document.querySelector<HTMLButtonElement>(selector)!.click();
+    await flushAsyncWork();
+  }
+
+  it('does not initialize the glasses after the page closes during a delayed connection', async () => {
+    const connect = await delayConnection();
+    bridgeState.bridge.getLocalStorage.mockResolvedValue('');
+    await import('./main');
+    await flushAsyncWork();
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+    await connect();
+    expect(bridgeState.bridge.onEvenHubEvent).not.toHaveBeenCalled();
+    expect(bridgeState.bridge.createStartUpPageContainer).not.toHaveBeenCalled();
+  });
+
+  it('merges additions made before connection with the saved list and its pin', async () => {
+    const connect = await delayConnection();
+    const saved = [{ id: 'solana', symbol: 'SOL', name: 'Solana', pinned: true }, ethereum];
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) =>
+      key === listSlot ? JSON.stringify(saved) : 'test',
+    );
+    bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
+    await import('./main');
+    await flushAsyncWork();
+    const input = document.querySelector<HTMLInputElement>('#coin-search')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'btc');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flushAsyncWork();
+    await click('[data-action="add-coin"]');
+    await connect();
+
+    const merged = [...saved, bitcoin];
+    expect(JSON.parse(window.localStorage.getItem(listSlot)!)).toEqual(merged);
+    expect(bridgeState.bridge.setLocalStorage).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(bridgeState.bridge.setLocalStorage.mock.calls[0][1])).toEqual(merged);
+    expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('SOL');
+    expect(priceState.requestedCoinIds.at(-1)).toEqual(['solana', 'ethereum', 'bitcoin']);
+  });
+
+  it('holds edits during the first read and replays a pin without toggling it off', async () => {
+    bridgeState.hasBridge = true;
+    window.localStorage.setItem(listSlot, JSON.stringify([bitcoin]));
+    let release!: (list: string) => void;
+    const reading = new Promise<string>((resolve) => { release = resolve; });
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => key === listSlot ? reading : '');
+    bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
+    await import('./main');
+    await flushAsyncWork();
+    await click('[data-action="pin"]');
+    expect(bridgeState.bridge.setLocalStorage).not.toHaveBeenCalled();
+
+    const saved = [ethereum, { ...bitcoin, pinned: true }];
+    release(JSON.stringify(saved));
+    await flushAsyncWork();
+    expect(JSON.parse(window.localStorage.getItem(listSlot)!)).toEqual(saved);
+    expect(document.querySelector('.featured')?.textContent).toContain('BTC');
+  });
+
+  it('propagates an explicit clear when the bridge connects late', async () => {
+    const connect = await delayConnection();
+    window.localStorage.setItem(keySlot, 'saved');
+    let remoteKey = 'saved';
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => key === keySlot ? remoteKey : '[]');
+    bridgeState.bridge.setLocalStorage.mockImplementation(async (key: string, value: string) => {
+      if (key === keySlot) remoteKey = value;
+      return true;
+    });
+    await import('./main');
+    await flushAsyncWork();
+    await click('.source');
+    await click('[data-action="clear"]');
+    await connect();
+    expect(window.localStorage.getItem(keySlot)).toBeNull();
+    expect(remoteKey).toBe('');
+    expect(document.querySelector('#coingecko-key')).toBeTruthy();
+  });
+
+  it('restores the key independently and preserves pending edits after a failed list read', async () => {
+    bridgeState.hasBridge = true;
+    window.localStorage.setItem(listSlot, JSON.stringify([bitcoin]));
+    let unavailable = true;
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => {
+      if (key === keySlot) return 'saved';
+      if (unavailable) throw new Error('read failed');
+      return JSON.stringify([ethereum, bitcoin]);
+    });
+    bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
+    await import('./main');
+    await flushAsyncWork();
+    expect(priceState.requestedApiKeys).toEqual(['saved']);
+    await click('[data-action="pin"]');
+    expect(bridgeState.bridge.setLocalStorage).not.toHaveBeenCalled();
+    unavailable = false;
+    await click('[data-action="refresh-watchlist"]');
+    expect(JSON.parse(window.localStorage.getItem(listSlot)!)).toEqual([ethereum, { ...bitcoin, pinned: true }]);
+    expect(bridgeState.bridge.setLocalStorage).toHaveBeenCalledWith(listSlot, window.localStorage.getItem(listSlot));
+  });
+
+  it('retries a failed quote request on manual refresh with an unchanged list', async () => {
+    bridgeState.hasBridge = true;
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) =>
+      key === keySlot ? 'test' : JSON.stringify([bitcoin]),
+    );
+    priceState.nextError = new Error('Temporary outage');
+    await import('./main');
+    await flushAsyncWork();
+    expect(document.querySelector('[data-role="message"]')?.textContent).toBe('Temporary outage');
+    await click('[data-action="refresh-watchlist"]');
+    expect(priceState.requestedCoinIds).toEqual([['bitcoin'], ['bitcoin']]);
+    expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('$62,914.00');
+    expect(document.querySelector('.error')).toBeNull();
+  });
+
   it('restores a saved CoinGecko key from Even App bridge storage after launch', async () => {
     bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockResolvedValue('  cg_demo_saved  ');

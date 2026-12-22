@@ -5,8 +5,8 @@ import { presentQuotes } from '../formatters/quotes';
 import type { CryptoWatchlistSnapshot } from '../prices/types';
 import { getPrimaryCoin, getWatchlistPage, getWatchlistPageCount, SECONDARY_COUNT } from '../settings/watchlistPaging';
 import {
-  addCoinToWatchlist, moveWatchlistCoin, removeWatchlistCoin, searchCoinCatalog, togglePin,
-  type CoinCatalogEntry, type WatchlistCoin,
+  addCoinToWatchlist, moveWatchlistCoin, removeWatchlistCoin, searchCoinCatalog, setCoinPinned,
+  type CoinCatalogEntry, type WatchlistCoin, type WatchlistEdit,
 } from '../settings/watchlistStore';
 import { Preview } from './Preview';
 
@@ -21,7 +21,7 @@ interface PhoneProps {
   notice: string;
   onKey: (key: string) => void;
   onRefresh: () => void;
-  onChange: (next: WatchlistCoin[]) => void;
+  onChange: (edit: WatchlistEdit) => void;
   onPage: (page: number) => void;
 }
 
@@ -70,14 +70,14 @@ function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
             </button>}
           {editing ? <div className="moves">
             <button aria-label={'Move ' + coin.symbol + ' up'} data-action="move-coin-up" disabled={!index}
-              onClick={() => onChange(moveWatchlistCoin(watchlist, coin.id, 'up'))}>↑</button>
+              onClick={() => onChange(items => moveWatchlistCoin(items, coin.id, 'up'))}>↑</button>
             <button aria-label={'Move ' + coin.symbol + ' down'} data-action="move-coin-down" disabled={index === watchlist.length - 1}
-              onClick={() => onChange(moveWatchlistCoin(watchlist, coin.id, 'down'))}>↓</button>
+              onClick={() => onChange(items => moveWatchlistCoin(items, coin.id, 'down'))}>↓</button>
             <button aria-label={'Remove ' + coin.symbol} data-action="remove-coin" onClick={() => {
-              onChange(removeWatchlistCoin(watchlist, coin.id));
+              onChange(items => removeWatchlistCoin(items, coin.id));
               if (watchlist.length === 1) setEditing(false);
             }}>×</button>
-          </div> : <Pin coin={coin} onClick={() => onChange(togglePin(watchlist, coin.id))} />}
+          </div> : <Pin coin={coin} onClick={() => onChange(items => setCoinPinned(items, coin.id, !coin.pinned))} />}
         </li>;
       })}
     </ul>
@@ -93,7 +93,7 @@ function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
       {results.map(coin => <li key={coin.id}>
         <span><b>{coin.symbol}</b> {coin.name} · {coin.id}</span>
         <button data-action="add-coin" data-coin-id={coin.id} onClick={() => {
-          onChange(addCoinToWatchlist(watchlist, coin));
+          onChange(items => addCoinToWatchlist(items, coin));
           setSearch('');
         }}>Add</button>
       </li>)}

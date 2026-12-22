@@ -8,6 +8,8 @@ export interface WatchlistCoin extends CoinCatalogEntry {
   pinned?: boolean;
 }
 
+export type WatchlistEdit = (current: WatchlistCoin[]) => WatchlistCoin[];
+
 export const DEFAULT_WATCHLIST: WatchlistCoin[] = [
   { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
   { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
@@ -68,9 +70,11 @@ export function removeWatchlistCoin(watchlist: WatchlistCoin[], coinId: string):
   return watchlist.filter((coin) => coin.id !== coinId);
 }
 
-export function togglePin(watchlist: WatchlistCoin[], coinId: string): WatchlistCoin[] {
-  return watchlist.map(({ pinned, ...coin }) =>
-    coin.id === coinId && !pinned ? { ...coin, pinned: true } : coin,
+export function setCoinPinned(watchlist: WatchlistCoin[], coinId: string, pinned: boolean): WatchlistCoin[] {
+  const target = watchlist.find((coin) => coin.id === coinId);
+  if (!target || !!target.pinned === pinned) return watchlist;
+  return watchlist.map(({ pinned: _oldPin, ...coin }) =>
+    coin.id === coinId && pinned ? { ...coin, pinned: true } : coin,
   );
 }
 

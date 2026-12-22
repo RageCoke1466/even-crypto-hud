@@ -29,7 +29,7 @@ import {
   createBrowserWatchlistStore,
   loadWatchlistFromBridgeStorage,
   saveWatchlistToBridgeStorage,
-  type WatchlistCoin,
+  type WatchlistEdit,
 } from './settings/watchlistStore';
 import {
   getNextWatchlistPageIndex,
@@ -57,14 +57,19 @@ let page = 0;
 let snapshot: CryptoWatchlistSnapshot | null = null;
 let priceError = '';
 let notice = '';
+let displayNotice = '';
 let requestVersion = 0;
 let watchlistVersion = 0;
 let keyVersion = 0;
 let storageWrites = Promise.resolve();
 
-let evenBridge: Awaited<ReturnType<typeof connectEvenBridge>> | null = null;
+type Bridge = Awaited<ReturnType<typeof connectEvenBridge>>;
+let evenBridge: Bridge | null = null;
+let pendingEdits: WatchlistEdit[] | null = null;
+let restoring = false;
 let unsubscribeEvenHubEvents: (() => void) | null = null;
 let display: ReturnType<typeof createDisplay> | undefined;
+let pageClosed = false;
 let glassesPageShuttingDown = false;
 let currentHudText: HudText = buildMissingKeyState().hudText;
 
@@ -96,7 +101,7 @@ function render() {
     page,
     hasKey: !!keyStore.load(),
     message: state.message,
-    notice,
+    notice: [notice, displayNotice].filter(Boolean).join(' '),
     failed: !!priceError,
     onChange: changeWatchlist,
     onKey: changeKey,
@@ -126,74 +131,106 @@ function writeStorage(write: () => Promise<boolean>) {
     });
 }
 
+function persistKey(bridge: Bridge, key: string | null) {
+  writeStorage(() => (key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge)));
+}
+
 function changeKey(key: string) {
   keyVersion++;
   if (key) keyStore.save(key);
   else keyStore.clear();
-  const bridge = evenBridge;
-  if (bridge)
-    writeStorage(() => (key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge)));
+  if (evenBridge) persistKey(evenBridge, key);
   void loadCatalog();
   void refreshPrice(true);
 }
 
-function changeWatchlist(next: WatchlistCoin[]) {
+function changeWatchlist(edit: WatchlistEdit) {
+  const next = edit(watchlist);
   const membershipChanged = next.length !== watchlist.length;
   watchlistVersion++;
   watchlistStore.save(next);
   watchlist = next;
   page = normalizeWatchlistPageIndex(page, watchlist);
   const bridge = evenBridge;
-  if (bridge) writeStorage(() => saveWatchlistToBridgeStorage(bridge, next));
+  if (pendingEdits) pendingEdits.push(edit);
+  else if (bridge) writeStorage(() => saveWatchlistToBridgeStorage(bridge, next));
   if (membershipChanged) void refreshPrice(true);
   else void publish();
 }
 
-async function restoreSettings(manual = false) {
-  const bridge = evenBridge;
-  if (!bridge) {
-    notice = 'Open in the Even app to sync your watchlist.';
-    render();
-    return;
-  }
+async function restoreWatchlist(bridge: Bridge, manual: boolean): Promise<boolean> {
   const version = watchlistVersion;
-  const keyAtStart = keyVersion;
-  let changed = false;
   try {
     await storageWrites;
     const remote = await loadWatchlistFromBridgeStorage(bridge);
-    if (version === watchlistVersion && (manual || version === 0)) {
-      if (remote) {
-        changed = JSON.stringify(watchlist) !== JSON.stringify(remote);
-        watchlist = remote;
-        watchlistStore.save(remote);
-        page = normalizeWatchlistPageIndex(page, watchlist);
-        if (manual) notice = 'Watchlist synced.';
-      } else if (manual) {
-        notice = 'No saved watchlist found in Even storage.';
-      } else {
-        const local = watchlist;
-        writeStorage(() => saveWatchlistToBridgeStorage(bridge, local));
-      }
-    } else if (!manual && version > 0) {
-      const local = watchlist;
-      writeStorage(() => saveWatchlistToBridgeStorage(bridge, local));
+    // After the first read, a newer local edit already has its own queued write.
+    if (!pendingEdits && version !== watchlistVersion) return false;
+
+    // Keep phone edits local until we can apply them to the saved list, including its pin.
+    const edits = pendingEdits ?? [];
+    const next = remote ? edits.reduce((items, edit) => edit(items), remote) : watchlist;
+    const changed = JSON.stringify(next) !== JSON.stringify(watchlist);
+    if (changed) {
+      watchlistStore.save(next);
+      watchlist = next;
+      page = normalizeWatchlistPageIndex(page, watchlist);
     }
-    if (!manual) {
-      const remoteKey = await loadApiKeyFromBridgeStorage(bridge);
-      const localKey = keyStore.load();
-      if (keyAtStart === keyVersion && keyVersion === 0 && remoteKey && remoteKey !== localKey) {
-        keyStore.save(remoteKey);
-        changed = true;
-        void loadCatalog();
-      } else if (keyAtStart === keyVersion && localKey && localKey !== remoteKey) {
-        writeStorage(() => saveApiKeyToBridgeStorage(bridge, localKey));
-      }
+    if ((!remote && !manual) || edits.length) {
+      writeStorage(() => saveWatchlistToBridgeStorage(bridge, next));
     }
+    pendingEdits = null;
+    if (manual) notice = remote || edits.length ? 'Watchlist synced.' : 'No saved watchlist found in Even storage.';
+    return changed;
   } catch {
-    notice = 'Could not read Even storage.';
+    notice = 'Could not read the Even watchlist. Refresh to retry.';
+    return false;
   }
-  if (changed) await refreshPrice(manual);
+}
+
+async function restoreKey(bridge: Bridge): Promise<boolean> {
+  // A local edit before connection takes precedence, including an explicit clear.
+  if (keyVersion > 0) {
+    persistKey(bridge, keyStore.load());
+    return false;
+  }
+  try {
+    const remote = await loadApiKeyFromBridgeStorage(bridge);
+    if (keyVersion > 0) return false;
+    const local = keyStore.load();
+    if (remote && remote !== local) {
+      keyStore.save(remote);
+      void loadCatalog();
+      return true;
+    }
+    if (local && !remote) persistKey(bridge, local);
+  } catch {
+    notice = 'Could not read the API key from Even storage.';
+  }
+  return false;
+}
+
+async function restoreSettings(manual = false) {
+  if (restoring) return;
+  const bridge = evenBridge;
+  if (!bridge) {
+    notice = 'Open in the Even app to sync your watchlist.';
+    if (priceError) await refreshPrice(true);
+    else render();
+    return;
+  }
+  restoring = true;
+  let changed: boolean;
+  try {
+    const [listChanged, keyChanged] = await Promise.all([
+      restoreWatchlist(bridge, manual),
+      manual ? false : restoreKey(bridge),
+    ]);
+    changed = listChanged || keyChanged;
+  } finally {
+    restoring = false;
+  }
+  if (pageClosed) return;
+  if (changed || (manual && priceError)) await refreshPrice(manual);
   else await publish();
 }
 
@@ -243,10 +280,14 @@ async function refreshPrice(syncLoading = false) {
 
 async function connect() {
   if (!hasEvenHostBridge(window)) return;
+  pendingEdits = [];
   try {
-    evenBridge = await connectEvenBridge();
+    const bridge = await connectEvenBridge();
+    if (pageClosed) return;
+    evenBridge = bridge;
     display = createDisplay(evenBridge, (message) => {
-      notice = message;
+      if (displayNotice === message) return;
+      displayNotice = message;
       render();
     });
     bindEvenHubEvents(evenBridge);
@@ -257,7 +298,7 @@ async function connect() {
   }
 }
 
-function bindEvenHubEvents(bridge: Awaited<ReturnType<typeof connectEvenBridge>>): void {
+function bindEvenHubEvents(bridge: Bridge): void {
   if (unsubscribeEvenHubEvents) {
     return;
   }
@@ -353,6 +394,7 @@ const timer = window.setInterval(() => {
 }, REFRESH_INTERVAL_MS);
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) {
+    pageClosed = true;
     window.clearInterval(timer);
     display?.dispose();
     unsubscribeEvenHubEvents?.();

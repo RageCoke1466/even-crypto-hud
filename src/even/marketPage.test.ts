@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ImageRawDataUpdateResult, type EvenAppBridge } from '@evenrealities/even_hub_sdk';
+import {
+  DeviceConnectType,
+  DeviceStatus,
+  ImageRawDataUpdateResult,
+  type EvenAppBridge,
+} from '@evenrealities/even_hub_sdk';
 import { buildMarketPage, createDisplay, type MarketFrame } from './marketPage';
 import { formatKeyRequiredHud } from '../formatters/priceFormatter';
 
@@ -15,15 +20,23 @@ const hud = formatKeyRequiredHud();
 
 function setup() {
   vi.useFakeTimers();
+  const setNotice = vi.fn();
+  const unsubscribe = vi.fn();
+  let onStatus: ((device: DeviceStatus) => void) | undefined;
+  const status = (connectType: DeviceConnectType) => onStatus?.(new DeviceStatus({ sn: 'g2', connectType }));
   const bridge = {
+    onDeviceStatusChanged(callback: (device: DeviceStatus) => void) {
+      onStatus = callback;
+      return unsubscribe;
+    },
     createStartUpPageContainer: vi.fn(async () => 0),
     rebuildPageContainer: vi.fn(async () => true),
     textContainerUpgrade: vi.fn(async (_update: unknown) => true),
     updateImageRawData: vi.fn(async (_image: { containerName: string }) => ImageRawDataUpdateResult.success),
   };
   const draw = vi.fn((_region: string, _frame: MarketFrame, _ms: number) => [137, 80, 78, 71]);
-  const display = createDisplay(bridge as unknown as EvenAppBridge, vi.fn(), draw);
-  return { display, bridge, draw };
+  const display = createDisplay(bridge as unknown as EvenAppBridge, setNotice, draw);
+  return { display, bridge, draw, status, unsubscribe, setNotice };
 }
 
 afterEach(() => {
@@ -140,9 +153,117 @@ describe('G2 market display', () => {
     display.dispose();
   });
 
-  it('falls back to text on image failure and does not leave a retry timer running', async () => {
-    const { display, bridge } = setup();
+  it('recovers the full image page and animation after a transient wave send fails', async () => {
+    const { display, bridge, setNotice } = setup();
+    await display.show(hud, frame);
+    bridge.updateImageRawData.mockClear();
     bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(bridge.textContainerUpgrade).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(bridge.updateImageRawData.mock.calls.map(([image]) => image.containerName)).toEqual([
+      'wave', 'primary', 'secondary', 'wave', 'timestamp', 'wave',
+    ]);
+    expect(setNotice).toHaveBeenLastCalledWith('');
+    display.dispose();
+  });
+
+  it('bounds retries after a rejected transfer and retries on the next page change', async () => {
+    const { display, bridge, draw } = setup();
+    bridge.updateImageRawData.mockRejectedValue(new Error('offline'));
+    await display.show(hud, frame);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    bridge.updateImageRawData.mockResolvedValue(ImageRawDataUpdateResult.success);
+    await display.show(hud, { ...frame, label: 'page 2' });
+    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ label: 'page 2' }), expect.any(Number));
+    display.dispose();
+  });
+
+  it('cancels retries while offline and rebuilds the latest page once on reconnect', async () => {
+    const { display, bridge, draw, status, unsubscribe } = setup();
+    bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
+    await display.show(hud, frame);
+    status(DeviceConnectType.Disconnected);
+    bridge.rebuildPageContainer.mockClear();
+    bridge.textContainerUpgrade.mockClear();
+    await display.show(hud, { ...frame, label: 'new' });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
+    expect(bridge.textContainerUpgrade).not.toHaveBeenCalled();
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    status(DeviceConnectType.Connected);
+    await vi.advanceTimersByTimeAsync(1);
+    status(DeviceConnectType.Connected);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
+    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ label: 'new' }), expect.any(Number));
+    display.dispose();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not rebuild a rejected startup after disposal', async () => {
+    const { display, bridge } = setup();
+    let finish!: (result: number) => void;
+    bridge.createStartUpPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = display.show(hud, frame);
+    await vi.advanceTimersByTimeAsync(1);
+    display.dispose();
+    finish(1);
+    await first;
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    expect(bridge.updateImageRawData).not.toHaveBeenCalled();
+  });
+
+  it('does not let an old startup consume a foreground rebuild', async () => {
+    const { display, bridge } = setup();
+    let finish!: (result: number) => void;
+    bridge.createStartUpPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = display.show(hud, frame);
+    await vi.advanceTimersByTimeAsync(1);
+    display.setActive(false);
+    display.setActive(true);
+    finish(0);
+    await first;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
+    expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(4);
+    display.dispose();
+  });
+
+  it('rebuilds on a second foreground entry even if the previous rebuild was pending', async () => {
+    const { display, bridge } = setup();
+    await display.show(hud, frame);
+    let finish!: (result: boolean) => void;
+    bridge.rebuildPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    display.setActive(false);
+    display.setActive(true);
+    await vi.advanceTimersByTimeAsync(1);
+    display.setActive(false);
+    display.setActive(true);
+    finish(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(2);
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(8);
+    display.dispose();
+  });
+
+  it('uses rebuild for recovery after a failed text update', async () => {
+    const { display, bridge } = setup();
+    bridge.textContainerUpgrade.mockResolvedValueOnce(false);
+    await display.show(hud);
+    await display.show(hud);
+    expect(bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
+    expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
+    display.dispose();
+  });
+
+  it('falls back to text on invalid image size and does not leave a retry timer running', async () => {
+    const { display, bridge } = setup();
+    bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.imageSizeInvalid);
     await display.show(hud, frame);
     expect(bridge.rebuildPageContainer).toHaveBeenCalledWith(
       expect.objectContaining({
