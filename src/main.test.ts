@@ -507,7 +507,11 @@ describe('phone UI shell', () => {
     );
   });
 
-  it('replaces the key-required glasses HUD with loading rows when a key is saved', async () => {
+  function lastFallback(): string {
+    return bridgeState.bridge.textContainerUpgrade.mock.calls.at(-1)?.[0].content.trimEnd();
+  }
+
+  it('updates the text fallback from the setup prompt to loading and an error when a key is saved', async () => {
     bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => {
       if (key === 'even-crypto:watchlist') {
@@ -521,17 +525,10 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
 
     const initialPage = bridgeState.bridge.createStartUpPageContainer.mock.calls.at(-1)?.[0];
-    const initialRows = initialPage.textObject
-      ?.filter((container: { containerName?: string }) => container.containerName?.startsWith('row'))
-      .map((container: { content?: string }) => container.content);
-    const initialRow1Update = bridgeState.bridge.textContainerUpgrade.mock.calls
-      .map((call) => call[0])
-      .find((update) => update.containerName === 'row1');
+    expect(initialPage.textObject).toMatchObject([{ containerName: 'fallback' }]);
+    expect(lastFallback()).toContain('API key needed');
 
-    expect(initialRows).toEqual(['KEY REQUIRED', 'OPEN PHONE', '', '']);
-    expect(initialRow1Update?.content).toContain('KEY REQUIRED');
-
-    bridgeState.bridge.textContainerUpgrade.mockClear();
+    priceState.holdNextRequest = true;
     priceState.nextError = new Error('CoinGecko rate limit reached');
     await click('[aria-label="Settings"]');
     const apiKeyInput = document.querySelector<HTMLInputElement>('#coingecko-key');
@@ -541,34 +538,112 @@ describe('phone UI shell', () => {
     form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await flushAsyncWork();
 
-    const row1Update = bridgeState.bridge.textContainerUpgrade.mock.calls
-      .map((call) => call[0])
-      .find((update) => update.containerName === 'row1');
-
-    expect(row1Update?.content).toContain('BTC   LOADING');
+    expect(lastFallback()).toBe('LOADING   1/1\nBTC  —');
+    priceState.release!();
+    await flushAsyncWork();
+    expect(lastFallback()).toContain('Prices unavailable');
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe('CoinGecko rate limit reached');
   });
 
-  it.each(['phone', 'Even storage'])('keeps the G2 market layout while loading a list from %s', async (source) => {
+  async function enableG2Images() {
+    bridgeState.hasBridge = true;
     const { connectEvenBridge } = await import('./even/bridge');
     const { ImageRawDataUpdateResult } = await import('@evenrealities/even_hub_sdk');
+    vi.mocked(connectEvenBridge).mockResolvedValueOnce({
+      ...bridgeState.bridge,
+      updateImageRawData: async () => ImageRawDataUpdateResult.success,
+    } as unknown as Awaited<ReturnType<typeof connectEvenBridge>>);
+    const fillText = vi.fn();
+    const ctx = {
+      fillRect: vi.fn(), fillText, beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
+      arc: vi.fn(), stroke: vi.fn(), closePath: vi.fn(), strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,iVBORw==');
+    const labels = () => fillText.mock.calls.map(([text]) => text);
+    return { fillText, labels };
+  }
+
+  it('guides setup, empty watchlist, errors and recovery on one G2 image page', async () => {
+    const { fillText, labels } = await enableG2Images();
+    bridgeState.bridge.getLocalStorage.mockResolvedValue('');
+    bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
+    try {
+      await import('./main');
+      await flushAsyncWork();
+      expect(labels()).toEqual(expect.arrayContaining(['API key needed', 'ON YOUR PHONE', 'Open Settings', 'Add a Demo key', 'CoinGecko']));
+      expect(priceState.requestedCoinIds).toHaveLength(0);
+
+      fillText.mockClear();
+      await click('[aria-label="Settings"]');
+      document.querySelector<HTMLInputElement>('#coingecko-key')!.value = 'test';
+      await click('.key-form button[type="submit"]');
+      expect(labels()).toEqual(expect.arrayContaining(['Watchlist empty', 'Add a coin']));
+      expect(priceState.requestedCoinIds).toHaveLength(0);
+
+      fillText.mockClear();
+      priceState.nextError = new Error('Rate limit reached');
+      const input = document.querySelector<HTMLInputElement>('#coin-search')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'BTC');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await flushAsyncWork();
+      await click('[data-action="add-coin"]');
+      expect(labels()).toContain('Prices unavailable');
+      expect(labels()).not.toContain('Rate limit reached');
+      expect(document.querySelector('.error')?.textContent).toBe('Rate limit reached');
+      expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('BTC');
+      expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('UNAVAILABLE');
+
+      fillText.mockClear();
+      await click('[data-action="refresh-watchlist"]');
+      expect(labels()).toContain('$62,914.00');
+
+      fillText.mockClear();
+      await click('[aria-label="Settings"]');
+      await click('[data-action="clear"]');
+      expect(labels()).toContain('API key needed');
+      expect(labels()).not.toContain('BTC');
+      expect(bridgeState.bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
+      expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
+      expect(bridgeState.bridge.textContainerUpgrade).not.toHaveBeenCalled();
+    } finally {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('clears G2 prices and the wave when the last coin is removed', async () => {
+    const { fillText, labels } = await enableG2Images();
+    bridgeState.bridge.getLocalStorage.mockResolvedValue('');
+    window.localStorage.setItem(keySlot, 'test');
+    window.localStorage.setItem(listSlot, JSON.stringify([bitcoin]));
+    try {
+      await import('./main');
+      await flushAsyncWork();
+      expect(labels()).toContain('$62,914.00');
+      fillText.mockClear();
+      await click('[data-action="edit"]');
+      await click('[data-action="remove-coin"]');
+      expect(labels()).toContain('Watchlist empty');
+      expect(labels()).not.toContain('BTC');
+      expect(priceState.requestedCoinIds).toHaveLength(1);
+      expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
+      expect(bridgeState.bridge.textContainerUpgrade).not.toHaveBeenCalled();
+    } finally {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each(['phone', 'Even storage'])('keeps the G2 market layout while loading a list from %s', async (source) => {
+    const { fillText, labels } = await enableG2Images();
     const { DEFAULT_WATCHLIST } = await import('./settings/watchlistStore');
     const list = [...DEFAULT_WATCHLIST, { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin', pinned: true }];
     const stored = { [keySlot]: 'test', [listSlot]: JSON.stringify(list) };
     if (source === 'phone') {
       for (const [key, value] of Object.entries(stored)) window.localStorage.setItem(key, value);
     }
-    bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockImplementation(async (key: keyof typeof stored) => stored[key]);
-    vi.mocked(connectEvenBridge).mockResolvedValueOnce({
-      ...bridgeState.bridge,
-      updateImageRawData: async () => ImageRawDataUpdateResult.success,
-    } as unknown as Awaited<ReturnType<typeof connectEvenBridge>>);
-    const fillText = vi.fn();
-    const ctx = { fillRect: vi.fn(), fillText } as unknown as CanvasRenderingContext2D;
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,iVBORw==');
-    const labels = () => fillText.mock.calls.map(([text]) => text);
     priceState.holdNextRequest = true;
     marketActivityState.nextError = new Error('Activity unavailable');
 
@@ -618,12 +693,9 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
 
     const initialPage = bridgeState.bridge.createStartUpPageContainer.mock.calls.at(-1)?.[0];
-    const initialRows = initialPage.textObject
-      ?.filter((container: { containerName?: string }) => container.containerName?.startsWith('row'))
-      .map((container: { content?: string }) => container.content);
-
     expect(priceState.requestedCoinIds).toContainEqual(['bitcoin']);
-    expect(initialRows).toEqual(['BTC   LOADING', '', '', '']);
+    expect(initialPage.textObject).toMatchObject([{ content: 'LOADING   1/1\nBTC  —' }]);
+    expect(lastFallback()).toBe('LOADING   1/1\nBTC  —');
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe('Fetching BTC from CoinGecko...');
   });
 
@@ -696,7 +768,6 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
 
     const chips = Array.from(document.querySelectorAll<HTMLElement>('[data-role="watchlist-chip"]'));
-    const updates = bridgeState.bridge.textContainerUpgrade.mock.calls.map((call) => call[0]);
 
     expect(chips.map((chip) => chip.dataset.coinId)).toEqual(['ethereum', 'bitcoin', 'solana']);
     expect(
@@ -704,8 +775,7 @@ describe('phone UI shell', () => {
     ).toEqual(['ethereum', 'bitcoin', 'solana']);
     expect(priceState.requestedCoinIds).toHaveLength(requestCount);
     expect(marketActivityState.requests).toBe(marketActivityRequestCount);
-    expect(updates.find((update) => update.containerName === 'row1')?.content).toContain('ETH   $1,676.00');
-    expect(updates.find((update) => update.containerName === 'row2')?.content).toContain('BTC   $62,914.00');
+    expect(lastFallback().split('\n').slice(1)).toEqual(['ETH  $1,676.00', 'BTC  $62,914.00', 'SOL  $66.00']);
   });
 
   it('keeps watchlist prices visible when market activity data is unavailable', async () => {
@@ -726,14 +796,10 @@ describe('phone UI shell', () => {
     await import('./main');
     await flushAsyncWork();
 
-    const firstPage = bridgeState.bridge.createStartUpPageContainer.mock.calls.at(-1)?.[0];
-    const firstPageRows = firstPage.textObject
-      ?.filter((container: { containerName?: string }) => container.containerName?.startsWith('row'))
-      .map((container: { content?: string }) => container.content);
-
     expect(priceState.requestedCoinIds).toContainEqual(['bitcoin']);
     expect(marketActivityState.requests).toBeGreaterThan(0);
-    expect(firstPageRows).toEqual(['BTC   $62,914.00', '', '', '']);
+    expect(lastFallback()).toContain('BTC  $62,914.00');
+    expect(lastFallback()).not.toContain('WAVE');
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe('BTC updated from CoinGecko.');
   });
 
@@ -798,18 +864,11 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
 
     const chips = Array.from(document.querySelectorAll<HTMLElement>('[data-role="watchlist-chip"]'));
-    const updates = bridgeState.bridge.textContainerUpgrade.mock.calls.map((call) => call[0]);
-    const row3Updates = updates.filter((update) => update.containerName === 'row3');
 
     expect(chips.map((chip) => chip.dataset.coinId)).toEqual(['bitcoin', 'ethereum']);
     expect(priceState.requestedCoinIds).toContainEqual(['bitcoin', 'ethereum']);
-    expect(row3Updates).toContainEqual(
-      expect.objectContaining({
-        containerName: 'row3',
-        contentLength: 32,
-        content: '                                ',
-      }),
-    );
+    expect(lastFallback()).toContain('Prices unavailable');
+    expect(lastFallback()).not.toMatch(/SOL|\$/);
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe('CoinGecko rate limit reached');
   });
 
@@ -832,22 +891,8 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
 
     const rebuiltPage = bridgeState.bridge.rebuildPageContainer.mock.calls.at(-1)?.[0];
-    const row1Update = bridgeState.bridge.textContainerUpgrade.mock.calls
-      .map((call) => call[0])
-      .filter((update) => update.containerName === 'row1')
-      .at(-1);
-    const activityGaugeUpdate = bridgeState.bridge.textContainerUpgrade.mock.calls
-      .map((call) => call[0])
-      .filter((update) => update.containerName === 'activityGauge')
-      .at(-1);
-
-    expect(
-      rebuiltPage.textObject?.find((container: { containerName?: string }) => container.containerName === 'row1'),
-    ).toMatchObject({
-      content: 'BTC   $62,914.00',
-    });
-    expect(row1Update?.content).toContain('BTC   $62,914.00');
-    expect(activityGaugeUpdate?.content).toContain('QUIET \\---^---/ ACTIVE');
+    expect(rebuiltPage.textObject).toMatchObject([{ containerName: 'fallback' }]);
+    expect(lastFallback()).toContain('BTC  $62,914.00');
   });
 
   it('fetches every saved watchlist coin and pages the glasses HUD with scroll gestures', async () => {
@@ -874,15 +919,6 @@ describe('phone UI shell', () => {
     await import('./main');
     await flushAsyncWork();
 
-    const firstPage = bridgeState.bridge.createStartUpPageContainer.mock.calls.at(-1)?.[0];
-    const firstPageActivityGauge = firstPage.textObject?.find((container: { containerName?: string }) => {
-      return container.containerName === 'activityGauge';
-    });
-    const firstPageUpdates = bridgeState.bridge.textContainerUpgrade.mock.calls.map((call) => call[0]);
-    const latestFirstPageUpdate = (containerName: string) => {
-      return firstPageUpdates.filter((update) => update.containerName === containerName).at(-1);
-    };
-
     expect(priceState.requestedCoinIds).toContainEqual([
       'bitcoin',
       'ethereum',
@@ -891,14 +927,10 @@ describe('phone UI shell', () => {
       'dogecoin',
       'cardano',
     ]);
-    expect(firstPageActivityGauge).toMatchObject({
-      yPosition: 39,
-    });
-    expect(latestFirstPageUpdate('timestamp')?.content).toMatch(/^LAST \d{2}:\d{2} P1\/2/);
-    expect(latestFirstPageUpdate('row1')?.content).toContain('BTC   $62,914.00');
-    expect(latestFirstPageUpdate('row2')?.content).toContain('ETH   $1,676.00');
-    expect(latestFirstPageUpdate('row3')?.content).toContain('SOL    $66.00');
-    expect(latestFirstPageUpdate('row4')?.content).toContain('XRP     $1.16');
+    const firstPage = lastFallback();
+    expect(firstPage.split('\n')).toEqual([
+      expect.stringMatching(/^\d{2}:\d{2}   1\/2$/), 'BTC  $62,914.00', 'ETH  $1,676.00', 'SOL  $66.00', 'XRP  $1.16',
+    ]);
     expect(document.querySelector('[aria-label="Next page"]')).toBeTruthy();
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('BTC');
 
@@ -911,30 +943,13 @@ describe('phone UI shell', () => {
     await bridgeState.evenHubCallbacks[0]({ textEvent: { eventType: 2 } });
     await flushAsyncWork();
 
-    const secondPageUpdates = bridgeState.bridge.textContainerUpgrade.mock.calls.map((call) => call[0]);
-
     expect(priceState.requestedCoinIds).toHaveLength(requestCount);
     expect(marketActivityState.requests).toBe(marketActivityRequestCount);
     expect(bridgeState.bridge.createStartUpPageContainer).not.toHaveBeenCalled();
     expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
-    expect(secondPageUpdates.find((update) => update.containerName === 'row1')?.content).toContain(
-      'BTC   $62,914.00',
-    );
-    expect(secondPageUpdates.find((update) => update.containerName === 'row2')?.content).toContain(
-      'DOGE    $1.00',
-    );
-    expect(secondPageUpdates.find((update) => update.containerName === 'row3')?.content).toContain(
-      'ADA     $1.00',
-    );
-    expect(secondPageUpdates.find((update) => update.containerName === 'row4')?.content).toBe(
-      '                                ',
-    );
-    expect(secondPageUpdates.find((update) => update.containerName === 'timestamp')?.content).toMatch(
-      /^LAST \d{2}:\d{2} P2\/2/,
-    );
-    expect(secondPageUpdates.find((update) => update.containerName === 'activityGauge')?.content).toContain(
-      'QUIET \\---^---/ ACTIVE',
-    );
+    expect(lastFallback().split('\n')).toEqual([
+      expect.stringMatching(/^\d{2}:\d{2}   2\/2$/), 'BTC  $62,914.00', 'DOGE  $1.00', 'ADA  $1.00',
+    ]);
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('BTC');
 
     bridgeState.bridge.textContainerUpgrade.mockClear();
@@ -944,16 +959,9 @@ describe('phone UI shell', () => {
     await bridgeState.evenHubCallbacks[0]({ textEvent: { eventType: 1 } });
     await flushAsyncWork();
 
-    const firstPageAgainUpdates = bridgeState.bridge.textContainerUpgrade.mock.calls.map((call) => call[0]);
-
     expect(bridgeState.bridge.createStartUpPageContainer).not.toHaveBeenCalled();
     expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
-    expect(firstPageAgainUpdates.find((update) => update.containerName === 'row1')?.content).toContain(
-      'BTC   $62,914.00',
-    );
-    expect(firstPageAgainUpdates.find((update) => update.containerName === 'timestamp')?.content).toMatch(
-      /^LAST \d{2}:\d{2} P1\/2/,
-    );
+    expect(lastFallback()).toBe(firstPage);
   });
 
   it('registers EvenHub events and opens the system exit dialog on root double-tap', async () => {

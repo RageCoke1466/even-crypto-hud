@@ -1,12 +1,7 @@
+import type { MarketFrame } from '../app';
 import type { Quote } from '../formatters/quotes';
 import { waveHeight, wavePhase } from '../market/wave';
-
-export interface MarketFrame {
-  quotes: Quote[];
-  label: string;
-  loading?: boolean;
-  score?: number;
-}
+import { prompts, type Prompt } from './prompts';
 
 export const regions = {
   primary: { containerID: 1, xPosition: 24, yPosition: 34, width: 264, height: 144 },
@@ -45,8 +40,6 @@ function primary(ctx: CanvasRenderingContext2D, quotes: Quote[]) {
   print(ctx, coin.price, 4, 73, 40, 242);
   print(ctx, direction(coin.change), 4, 122, 25, 143, '#ddd');
   print(ctx, '24H', 163, 122, 21, 70, '#aaa');
-  ctx.fillStyle = '#666';
-  ctx.fillRect(262, 2, 2, 140);
 }
 
 function secondary(ctx: CanvasRenderingContext2D, quotes: Quote[]) {
@@ -58,10 +51,10 @@ function secondary(ctx: CanvasRenderingContext2D, quotes: Quote[]) {
   });
 }
 
-function wave(ctx: CanvasRenderingContext2D, { score, loading }: MarketFrame, elapsed: number) {
+function wave(ctx: CanvasRenderingContext2D, { score, status }: MarketFrame, elapsed: number) {
   const { width, height } = regions.wave;
   if (score === undefined) {
-    print(ctx, loading ? 'LOADING' : 'WAVE —', 4, height / 2, 20, width, '#aaa');
+    print(ctx, status === 'loading' ? 'LOADING' : 'WAVE —', 4, height / 2, 20, width, '#aaa');
     return;
   }
   const phase = wavePhase(elapsed, score);
@@ -78,6 +71,50 @@ function wave(ctx: CanvasRenderingContext2D, { score, loading }: MarketFrame, el
   }
 }
 
+function promptIcon(ctx: CanvasRenderingContext2D, icon: Prompt['icon']) {
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (icon === 'key') {
+    ctx.arc(22, 42, 16, 0, Math.PI * 2);
+    ctx.moveTo(38, 42);
+    ctx.lineTo(72, 42);
+    ctx.lineTo(72, 54);
+    ctx.moveTo(58, 42);
+    ctx.lineTo(58, 51);
+  } else if (icon === 'list') {
+    for (const y of [24, 42, 60]) {
+      ctx.moveTo(8, y);
+      ctx.lineTo(12, y);
+      ctx.moveTo(26, y);
+      ctx.lineTo(60, y);
+    }
+  } else {
+    ctx.arc(30, 42, 24, 0, Math.PI * 2);
+    ctx.moveTo(30, 30);
+    ctx.lineTo(30, 44);
+    ctx.moveTo(30, 53);
+    ctx.lineTo(30, 54);
+  }
+  ctx.stroke();
+}
+
+function paintPrompt(ctx: CanvasRenderingContext2D, region: Region, prompt: Prompt) {
+  if (region === 'primary') {
+    promptIcon(ctx, prompt.icon);
+    print(ctx, prompt.title, 4, 106, 28, 244);
+  } else if (region === 'secondary') {
+    print(ctx, 'ON YOUR PHONE', 4, 24, 18, 232, '#aaa');
+    print(ctx, prompt.action, 4, 68, 24, 236);
+    print(ctx, prompt.detail, 4, 108, 24, 236);
+  } else if (region === 'wave') {
+    print(ctx, 'CRYPTO HUD', 4, 28, 20, 266, '#aaa');
+  } else {
+    print(ctx, 'CoinGecko', 212, 28, 20, 208, '#aaa', 'right');
+  }
+}
+
 export function createPainter() {
   const canvas = document.createElement('canvas');
   return (region: Region, frame: MarketFrame, elapsed: number): Uint8Array => {
@@ -88,11 +125,18 @@ export function createPainter() {
     if (!ctx) throw new Error('Canvas unavailable');
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, width, height);
-    if (region === 'wave') wave(ctx, frame, elapsed);
+    const prompt = prompts[frame.status];
+    if (prompt) paintPrompt(ctx, region, prompt);
+    else if (region === 'wave') wave(ctx, frame, elapsed);
     else if (region === 'primary') primary(ctx, frame.quotes);
-    else if (region === 'timestamp')
-      print(ctx, frame.label, width - 4, height / 2, 23, width - 8, '#ccc', 'right');
-    else secondary(ctx, frame.quotes);
+    else if (region === 'timestamp') {
+      const label = (frame.timestamp ?? '--:--') + '   ' + (frame.page + 1) + '/' + frame.pages;
+      print(ctx, label, width - 4, height / 2, 23, width - 8, '#ccc', 'right');
+    } else secondary(ctx, frame.quotes);
+    if (region === 'primary') {
+      ctx.fillStyle = '#666';
+      ctx.fillRect(width - 2, 2, 2, height - 4);
+    }
     const binary = atob(canvas.toDataURL('image/png').split(',')[1]);
     return Uint8Array.from(binary, (char) => char.charCodeAt(0));
   };

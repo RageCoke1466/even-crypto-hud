@@ -1,19 +1,9 @@
 import './styles.css';
 import { mountPhone } from './phone/Phone';
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
-import {
-  buildEmptyWatchlistState,
-  buildErrorState,
-  buildLoadingState,
-  buildMissingKeyState,
-  buildSnapshotState,
-  PRICE_REFRESH_MINUTES,
-  type CryptoAppState,
-} from './app';
+import { buildMarketView, PRICE_REFRESH_MINUTES } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
 import { createDisplay } from './even/marketPage';
-import { presentQuotes } from './formatters/quotes';
-import { formatLocalTime, type HudText } from './formatters/priceFormatter';
 import { CoinGeckoMarketActivitySource } from './market/coinGeckoMarketActivitySource';
 import { CoinGeckoCoinCatalogSource } from './prices/coinCatalogSource';
 import { CoinGeckoPriceSource } from './prices/coingeckoPriceSource';
@@ -34,7 +24,6 @@ import {
 } from './settings/watchlistStore';
 import {
   getNextWatchlistPageIndex,
-  getWatchlistPage,
   getWatchlistPageCount,
   normalizeWatchlistPageIndex,
   type WatchlistPageDirection,
@@ -72,48 +61,27 @@ let unsubscribeEvenHubEvents: (() => void) | null = null;
 let display: ReturnType<typeof createDisplay> | undefined;
 let pageClosed = false;
 let glassesPageShuttingDown = false;
-let currentHudText: HudText = buildMissingKeyState().hudText;
-
-function currentState(): CryptoAppState {
-  if (!keyStore.load()) return buildMissingKeyState();
-  if (!watchlist.length) return buildEmptyWatchlistState();
-  const coins = getWatchlistPage(watchlist, page);
-  const context = { currentPage: page, totalPages: getWatchlistPageCount(watchlist) };
-  if (priceError) {
-    return buildErrorState(priceError, {
-      timestamp: '',
-      rows: ['PRICE ERROR', 'OPEN PHONE', '', ''],
-      activityGauge: '',
-    });
-  }
-  if (!snapshot) return buildLoadingState(coins, context);
-  const assets = snapshot.assets;
-  const visible = coins.flatMap((coin) => assets.find((asset) => coin.id === asset.coin.id) ?? []);
-  return buildSnapshotState({ ...snapshot, assets: visible }, context, coins);
-}
 
 function render() {
-  const state = currentState();
-  currentHudText = state.hudText;
+  const hasKey = !!keyStore.load();
+  const { frame, message } = buildMarketView({ watchlist, page, hasKey, snapshot, priceError });
   renderPhone({
     watchlist,
     catalog,
-    snapshot,
-    page,
-    hasKey: !!keyStore.load(),
-    message: state.message,
+    frame,
+    message,
     notice: [notice, displayNotice].filter(Boolean).join(' '),
-    failed: !!priceError,
     onChange: changeWatchlist,
     onKey: changeKey,
     onPage: showPage,
     onRefresh: () => void restoreSettings(true),
   });
+  return frame;
 }
 
 function publish() {
-  render();
-  return syncGlasses(currentHudText);
+  const frame = render();
+  return display?.show(frame);
 }
 
 function showPage(index: number) {
@@ -231,7 +199,7 @@ async function restoreSettings(manual = false) {
     restoring = false;
   }
   if (pageClosed) return;
-  if (changed || (manual && priceError)) await refreshPrice(manual);
+  if (changed || (manual && priceError)) await refreshPrice(true);
   else await publish();
 }
 
@@ -252,21 +220,18 @@ async function loadCatalog() {
   render();
 }
 
-async function refreshPrice(syncLoading = false) {
+async function refreshPrice(reset = false) {
   const version = ++requestVersion;
   const apiKey = keyStore.load();
   priceError = '';
-  if (syncLoading || !apiKey || !watchlist.length) snapshot = null;
-  render();
+  if (reset || !apiKey || !watchlist.length) snapshot = null;
+  const frame = render();
   if (!apiKey || !watchlist.length) {
-    await syncGlasses(currentHudText);
+    await display?.show(frame);
     return;
   }
-  // A list restored from Even storage can arrive before the first G2 page exists.
-  // Start the price request without waiting for the image transfers.
-  if (syncLoading || (!snapshot && typeof evenBridge?.updateImageRawData === 'function')) {
-    void syncGlasses(currentHudText);
-  }
+  // Keep existing quotes during background refreshes. Never wait on G2 to start a fetch.
+  if (!snapshot) void display?.show(frame);
   try {
     const [prices, marketActivity] = await Promise.all([
       new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
@@ -374,22 +339,6 @@ async function shutDownGlassesPage(): Promise<void> {
     render();
     glassesPageShuttingDown = false;
   }
-}
-
-async function syncGlasses(hudText: HudText): Promise<void> {
-  if (!display) return;
-  const coins = getWatchlistPage(watchlist, page);
-  if (!keyStore.load() || !coins.length || priceError) {
-    await display.show(hudText);
-    return;
-  }
-  const time = snapshot ? formatLocalTime(snapshot.updatedAt) : '--:--';
-  await display.show(hudText, {
-    quotes: presentQuotes(coins, snapshot?.assets ?? []),
-    loading: !snapshot,
-    score: snapshot?.marketActivity?.score,
-    label: time + '   ' + (page + 1) + '/' + getWatchlistPageCount(watchlist),
-  });
 }
 
 void connect();
