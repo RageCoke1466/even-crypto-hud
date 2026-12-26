@@ -23,7 +23,7 @@ Pin one coin on your phone and keep it in view as you scroll through your watchl
   </tbody>
 </table>
 
-*Crypto HUD 0.3.4 with sample prices, captured in a mobile browser and the Even Hub simulator.*
+*Crypto HUD 0.3.5 with sample prices, captured in a mobile browser and the Even Hub simulator.*
 
 ## Get started
 
