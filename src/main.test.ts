@@ -549,7 +549,61 @@ describe('phone UI shell', () => {
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe('CoinGecko rate limit reached');
   });
 
-  it('shows loading on glasses while launching with a saved local key before prices resolve', async () => {
+  it.each(['phone', 'Even storage'])('keeps the G2 market layout while loading a list from %s', async (source) => {
+    const { connectEvenBridge } = await import('./even/bridge');
+    const { ImageRawDataUpdateResult } = await import('@evenrealities/even_hub_sdk');
+    const { DEFAULT_WATCHLIST } = await import('./settings/watchlistStore');
+    const list = [...DEFAULT_WATCHLIST, { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin', pinned: true }];
+    const stored = { [keySlot]: 'test', [listSlot]: JSON.stringify(list) };
+    if (source === 'phone') {
+      for (const [key, value] of Object.entries(stored)) window.localStorage.setItem(key, value);
+    }
+    bridgeState.hasBridge = true;
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: keyof typeof stored) => stored[key]);
+    vi.mocked(connectEvenBridge).mockResolvedValueOnce({
+      ...bridgeState.bridge,
+      updateImageRawData: async () => ImageRawDataUpdateResult.success,
+    } as unknown as Awaited<ReturnType<typeof connectEvenBridge>>);
+    const fillText = vi.fn();
+    const ctx = { fillRect: vi.fn(), fillText } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,iVBORw==');
+    const labels = () => fillText.mock.calls.map(([text]) => text);
+    priceState.holdNextRequest = true;
+    marketActivityState.nextError = new Error('Activity unavailable');
+
+    try {
+      await import('./main');
+      await flushAsyncWork();
+      const page = bridgeState.bridge.createStartUpPageContainer.mock.calls[0]?.[0];
+      expect(page?.imageObject?.map((region: { containerName: string }) => region.containerName))
+        .toEqual(['primary', 'secondary', 'wave', 'timestamp']);
+      expect(labels()).toEqual([
+        'DOGE', '—', '—', '24H',
+        'BTC', '—', '—', 'ETH', '—', '—', 'SOL', '—', '—',
+        'LOADING', '--:--   1/2',
+      ]);
+      fillText.mockClear();
+      bridgeState.evenHubCallbacks[0]({ textEvent: { eventType: 2 } });
+      await flushAsyncWork();
+      expect(labels()).toEqual(['XRP', '—', '—', '--:--   2/2']);
+      expect(priceState.requestedCoinIds).toHaveLength(1);
+
+      fillText.mockClear();
+      priceState.release!();
+      await flushAsyncWork();
+      expect(labels()).toEqual(
+        expect.arrayContaining(['DOGE', '$1.00', 'XRP', 'WAVE —', expect.stringMatching(/2\/2$/)]),
+      );
+      expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
+      expect(bridgeState.bridge.textContainerUpgrade).not.toHaveBeenCalled();
+    } finally {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('shows loading text on glasses without image support before prices resolve', async () => {
     bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockResolvedValue('');
     bridgeState.bridge.setLocalStorage.mockResolvedValue(true);

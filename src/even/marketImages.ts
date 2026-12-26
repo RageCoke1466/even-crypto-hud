@@ -4,6 +4,7 @@ import { waveHeight, wavePhase } from '../market/wave';
 export interface MarketFrame {
   quotes: Quote[];
   label: string;
+  loading?: boolean;
   score?: number;
 }
 
@@ -57,10 +58,10 @@ function secondary(ctx: CanvasRenderingContext2D, quotes: Quote[]) {
   });
 }
 
-function wave(ctx: CanvasRenderingContext2D, score: number | undefined, elapsed: number) {
+function wave(ctx: CanvasRenderingContext2D, { score, loading }: MarketFrame, elapsed: number) {
   const { width, height } = regions.wave;
   if (score === undefined) {
-    print(ctx, 'WAVE —', 4, height / 2, 20, width, '#aaa');
+    print(ctx, loading ? 'LOADING' : 'WAVE —', 4, height / 2, 20, width, '#aaa');
     return;
   }
   const phase = wavePhase(elapsed, score);
@@ -87,7 +88,7 @@ export function createPainter() {
     if (!ctx) throw new Error('Canvas unavailable');
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, width, height);
-    if (region === 'wave') wave(ctx, frame.score, elapsed);
+    if (region === 'wave') wave(ctx, frame, elapsed);
     else if (region === 'primary') primary(ctx, frame.quotes);
     else if (region === 'timestamp')
       print(ctx, frame.label, width - 4, height / 2, 23, width - 8, '#ccc', 'right');

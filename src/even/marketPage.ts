@@ -131,7 +131,9 @@ export function createDisplay(
                 await send('secondary', frame);
               }
               if (!current()) return;
-              if (!prior || prior.score !== frame.score) await send('wave', frame);
+              if (!prior || prior.score !== frame.score || prior.loading !== frame.loading) {
+                await send('wave', frame);
+              }
               if (!current()) return;
               if (prior?.label !== frame.label) await send('timestamp', frame);
               if (!current()) return;

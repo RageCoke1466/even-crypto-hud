@@ -262,8 +262,11 @@ async function refreshPrice(syncLoading = false) {
     await syncGlasses(currentHudText);
     return;
   }
-  if (syncLoading) await syncGlasses(currentHudText);
-  if (version !== requestVersion) return;
+  // A list restored from Even storage can arrive before the first G2 page exists.
+  // Start the price request without waiting for the image transfers.
+  if (syncLoading || (!snapshot && typeof evenBridge?.updateImageRawData === 'function')) {
+    void syncGlasses(currentHudText);
+  }
   try {
     const [prices, marketActivity] = await Promise.all([
       new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
@@ -376,14 +379,16 @@ async function shutDownGlassesPage(): Promise<void> {
 async function syncGlasses(hudText: HudText): Promise<void> {
   if (!display) return;
   const coins = getWatchlistPage(watchlist, page);
-  if (!snapshot || !keyStore.load() || !coins.length) {
+  if (!keyStore.load() || !coins.length || priceError) {
     await display.show(hudText);
     return;
   }
+  const time = snapshot ? formatLocalTime(snapshot.updatedAt) : '--:--';
   await display.show(hudText, {
-    quotes: presentQuotes(coins, snapshot.assets),
-    score: snapshot.marketActivity?.score,
-    label: formatLocalTime(snapshot.updatedAt) + '   ' + (page + 1) + '/' + getWatchlistPageCount(watchlist),
+    quotes: presentQuotes(coins, snapshot?.assets ?? []),
+    loading: !snapshot,
+    score: snapshot?.marketActivity?.score,
+    label: time + '   ' + (page + 1) + '/' + getWatchlistPageCount(watchlist),
   });
 }
 
