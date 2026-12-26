@@ -1,26 +1,20 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { formatLocalTime } from '../formatters/priceFormatter';
-import { presentQuotes } from '../formatters/quotes';
-import type { CryptoWatchlistSnapshot } from '../prices/types';
-import { getPrimaryCoin, getWatchlistPage, getWatchlistPageCount, SECONDARY_COUNT } from '../settings/watchlistPaging';
+import { getPrimaryCoin, SECONDARY_COUNT } from '../settings/watchlistPaging';
 import {
   addCoinToWatchlist, moveWatchlistCoin, removeWatchlistCoin, searchCoinCatalog, setCoinPinned,
   type CoinCatalogEntry, type WatchlistCoin, type WatchlistEdit,
 } from '../settings/watchlistStore';
 import logo from '../../assets/logo/crypto-hud-logo.png';
-import { PRICE_REFRESH_MINUTES } from '../app';
+import { PRICE_REFRESH_MINUTES, type MarketFrame } from '../app';
 import { Settings } from './Settings';
 import { Preview } from './Preview';
 
 interface PhoneProps {
   watchlist: WatchlistCoin[];
   catalog: CoinCatalogEntry[];
-  page: number;
-  hasKey: boolean;
-  snapshot: CryptoWatchlistSnapshot | null;
+  frame: MarketFrame;
   message: string;
-  failed: boolean;
   notice: string;
   onKey: (key: string) => void;
   onRefresh: () => void;
@@ -41,7 +35,7 @@ function Pin({coin, onClick}: {coin: WatchlistCoin; onClick: () => void}) {
 
 const marks: Record<string, string> = { bitcoin: '₿', ethereum: 'Ξ', solana: '≋', dogecoin: 'Ð' };
 
-function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
+function Watchlist({watchlist, frame: {page}, catalog, onChange, onPage}: PhoneProps) {
   const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState('');
   const primary = getPrimaryCoin(watchlist);
@@ -105,11 +99,12 @@ function Watchlist({watchlist, page, catalog, onChange, onPage}: PhoneProps) {
 }
 
 function Phone(props: PhoneProps) {
-  const {snapshot, page, watchlist, hasKey, failed} = props;
+  const {frame} = props;
+  const hasKey = frame.status !== 'missing-key';
+  const failed = frame.status === 'error';
   const [settings, setSettings] = useState(false);
   const gear = useRef<HTMLButtonElement>(null);
   const wasInSettings = useRef(false);
-  const visible = getWatchlistPage(watchlist, page);
 
   useLayoutEffect(() => {
     if (!settings && wasInSettings.current) gear.current?.focus();
@@ -129,9 +124,8 @@ function Phone(props: PhoneProps) {
             </svg>
           </button>
         </header>
-        <Preview quotes={presentQuotes(visible, snapshot?.assets ?? [])}
-          timestamp={snapshot ? formatLocalTime(snapshot.updatedAt) : undefined}
-          score={snapshot?.marketActivity?.score} page={page} pages={getWatchlistPageCount(watchlist)}
+        <Preview quotes={frame.quotes} timestamp={frame.timestamp} score={frame.score}
+          page={frame.page} pages={frame.pages}
           onPage={props.onPage} hasKey={hasKey} failed={failed} onSetup={() => setSettings(true)} />
         <Watchlist {...props} />
         <aside>

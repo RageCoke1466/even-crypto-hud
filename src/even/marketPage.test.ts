@@ -5,20 +5,21 @@ import {
   ImageRawDataUpdateResult,
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk';
-import { buildMarketPage, createDisplay, type MarketFrame } from './marketPage';
-import { formatKeyRequiredHud } from '../formatters/priceFormatter';
+import type { MarketFrame } from '../app';
+import { buildMarketPage, createDisplay } from './marketPage';
 
 const frame: MarketFrame = {
+  status: 'ready', page: 0, pages: 2,
   quotes: [
     { symbol: 'SOL', price: '$172.40', change: '+4.8%' },
     { symbol: 'BTC', price: '$67,412.30', change: '+2.4%' },
   ],
   score: 73,
-  label: '14:32   1/2',
+  timestamp: '14:32',
 };
-const hud = formatKeyRequiredHud();
+const prompt: MarketFrame = { status: 'missing-key', quotes: [], page: 0, pages: 1 };
 
-function setup() {
+function setup(withImages = true) {
   vi.useFakeTimers();
   const setNotice = vi.fn();
   const unsubscribe = vi.fn();
@@ -35,7 +36,9 @@ function setup() {
     updateImageRawData: vi.fn(async (_image: { containerName: string }) => ImageRawDataUpdateResult.success),
   };
   const draw = vi.fn((_region: string, _frame: MarketFrame, _ms: number) => [137, 80, 78, 71]);
-  const display = createDisplay(bridge as unknown as EvenAppBridge, setNotice, draw);
+  const display = createDisplay(
+    (withImages ? bridge : { ...bridge, updateImageRawData: undefined }) as unknown as EvenAppBridge, setNotice, draw,
+  );
   return { display, bridge, draw, status, unsubscribe, setNotice };
 }
 
@@ -67,7 +70,7 @@ describe('G2 market display', () => {
   ])('paces wave frames in %s from draw start, including bridge latency', async (mode, fps) => {
     vi.stubEnv('MODE', mode);
     const { display, bridge, draw } = setup();
-    await display.show(hud, frame);
+    await display.show(frame);
     draw.mockClear();
     bridge.updateImageRawData.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
@@ -87,7 +90,7 @@ describe('G2 market display', () => {
   it('keeps one wave in flight and gives a page turn priority over delayed frames', async () => {
     vi.stubEnv('MODE', 'simulator');
     const { display, bridge } = setup();
-    await display.show(hud, frame);
+    await display.show(frame);
     bridge.updateImageRawData.mockClear();
     bridge.updateImageRawData.mockImplementationOnce(async () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -95,7 +98,7 @@ describe('G2 market display', () => {
     });
     await vi.advanceTimersByTimeAsync(80);
     expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
-    const pageTurn = display.show(hud, { ...frame, label: '14:32   2/2', quotes: frame.quotes.slice(0, 1) });
+    const pageTurn = display.show({ ...frame, page: 1, quotes: frame.quotes.slice(0, 1) });
     await vi.advanceTimersByTimeAsync(190);
     expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(25);
@@ -108,11 +111,11 @@ describe('G2 market display', () => {
 
   it('only redraws the side panel when paging and stops animation outside the foreground', async () => {
     const { display, bridge } = setup();
-    await display.show(hud, frame);
+    await display.show(frame);
     const names = () => bridge.updateImageRawData.mock.calls.map(([image]) => image.containerName);
     expect(names()).toEqual(['primary', 'secondary', 'wave', 'timestamp']);
     bridge.updateImageRawData.mockClear();
-    await display.show(hud, { ...frame, label: '14:32   2/2', quotes: frame.quotes.slice(0, 1) });
+    await display.show({ ...frame, page: 1, quotes: frame.quotes.slice(0, 1) });
     expect(names()).toEqual(['secondary', 'timestamp']);
     expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(500);
@@ -134,16 +137,16 @@ describe('G2 market display', () => {
       resolve = accept;
     });
     bridge.updateImageRawData.mockImplementationOnce(() => gate);
-    const first = display.show(hud, frame);
+    const first = display.show(frame);
     await vi.advanceTimersByTimeAsync(800);
-    const second = display.show(hud, { ...frame, label: 'old' });
-    const last = display.show(hud, { ...frame, score: undefined, label: 'latest' });
+    const second = display.show({ ...frame, timestamp: 'old' });
+    const last = display.show({ ...frame, score: undefined, timestamp: 'latest' });
     expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
     resolve(ImageRawDataUpdateResult.success);
     await Promise.all([first, second, last]);
     expect(draw).toHaveBeenCalledWith(
       'timestamp',
-      expect.objectContaining({ label: 'latest' }),
+      expect.objectContaining({ timestamp: 'latest' }),
       expect.any(Number),
     );
     expect(draw).toHaveBeenCalledWith('wave', expect.objectContaining({ score: undefined }), expect.any(Number));
@@ -155,7 +158,7 @@ describe('G2 market display', () => {
 
   it('recovers the full image page and animation after a transient wave send fails', async () => {
     const { display, bridge, setNotice } = setup();
-    await display.show(hud, frame);
+    await display.show(frame);
     bridge.updateImageRawData.mockClear();
     bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
     await vi.advanceTimersByTimeAsync(100);
@@ -171,24 +174,24 @@ describe('G2 market display', () => {
   it('bounds retries after a rejected transfer and retries on the next page change', async () => {
     const { display, bridge, draw } = setup();
     bridge.updateImageRawData.mockRejectedValue(new Error('offline'));
-    await display.show(hud, frame);
+    await display.show(frame);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(bridge.updateImageRawData).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
     bridge.updateImageRawData.mockResolvedValue(ImageRawDataUpdateResult.success);
-    await display.show(hud, { ...frame, label: 'page 2' });
-    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ label: 'page 2' }), expect.any(Number));
+    await display.show({ ...frame, timestamp: 'page 2' });
+    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ timestamp: 'page 2' }), expect.any(Number));
     display.dispose();
   });
 
   it('cancels retries while offline and rebuilds the latest page once on reconnect', async () => {
     const { display, bridge, draw, status, unsubscribe } = setup();
     bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
-    await display.show(hud, frame);
+    await display.show(frame);
     status(DeviceConnectType.Disconnected);
     bridge.rebuildPageContainer.mockClear();
     bridge.textContainerUpgrade.mockClear();
-    await display.show(hud, { ...frame, label: 'new' });
+    await display.show({ ...frame, timestamp: 'new' });
     await vi.advanceTimersByTimeAsync(5000);
     expect(bridge.updateImageRawData).toHaveBeenCalledTimes(1);
     expect(bridge.textContainerUpgrade).not.toHaveBeenCalled();
@@ -198,17 +201,54 @@ describe('G2 market display', () => {
     status(DeviceConnectType.Connected);
     await vi.advanceTimersByTimeAsync(1);
     expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
-    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ label: 'new' }), expect.any(Number));
+    expect(draw).toHaveBeenCalledWith('timestamp', expect.objectContaining({ timestamp: 'new' }), expect.any(Number));
     display.dispose();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('uses the page being created when a newer frame arrives during startup', async () => {
+    const { display, bridge, draw } = setup();
+    let finish!: (result: number) => void;
+    bridge.createStartUpPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = display.show(prompt);
+    await vi.advanceTimersByTimeAsync(1);
+    const latest = display.show(frame);
+    finish(0);
+    await Promise.all([first, latest]);
+    expect(bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    expect(draw.mock.calls.map(([, rendered]) => rendered)).toEqual([frame, frame, frame, frame]);
+    display.dispose();
+  });
+
+  it('reuses the current prompt without extra transfers when only the page selection changes', async () => {
+    const { display, bridge } = setup();
+    await display.show(prompt);
+    await display.show({ ...prompt, page: 1, pages: 2 });
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(4);
+    expect(vi.getTimerCount()).toBe(0);
+    display.dispose();
+  });
+
+  it('clears precisely the previous text when a shorter prompt replaces four quotes', async () => {
+    const { display, bridge } = setup(false);
+    await display.show({ ...frame, quotes: [...frame.quotes, ...frame.quotes] });
+    await display.show(prompt);
+    const [first, second] = bridge.textContainerUpgrade.mock.calls.map(([update]) => (update as { content: string }).content);
+    expect(first).toBe(first.trimEnd());
+    expect(second).toHaveLength(first.length);
+    expect(second).not.toContain('BTC');
+    expect(second).toContain('CoinGecko');
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    display.dispose();
   });
 
   it('does not rebuild a rejected startup after disposal', async () => {
     const { display, bridge } = setup();
     let finish!: (result: number) => void;
     bridge.createStartUpPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const first = display.show(hud, frame);
+    const first = display.show(frame);
     await vi.advanceTimersByTimeAsync(1);
     display.dispose();
     finish(1);
@@ -221,7 +261,7 @@ describe('G2 market display', () => {
     const { display, bridge } = setup();
     let finish!: (result: number) => void;
     bridge.createStartUpPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const first = display.show(hud, frame);
+    const first = display.show(frame);
     await vi.advanceTimersByTimeAsync(1);
     display.setActive(false);
     display.setActive(true);
@@ -236,7 +276,7 @@ describe('G2 market display', () => {
 
   it('rebuilds on a second foreground entry even if the previous rebuild was pending', async () => {
     const { display, bridge } = setup();
-    await display.show(hud, frame);
+    await display.show(frame);
     let finish!: (result: boolean) => void;
     bridge.rebuildPageContainer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     display.setActive(false);
@@ -251,11 +291,43 @@ describe('G2 market display', () => {
     display.dispose();
   });
 
+  it('clears all old regions and stops animation when switching to a prompt', async () => {
+    const { display, bridge, draw } = setup();
+    await display.show(frame);
+    for (const status of ['missing-key', 'empty', 'error'] as const) {
+      draw.mockClear();
+      await display.show({ ...prompt, status });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(draw.mock.calls.map(([region]) => region)).toEqual(['primary', 'secondary', 'wave', 'timestamp']);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    await display.show(frame);
+    expect(bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
+    expect(bridge.rebuildPageContainer).not.toHaveBeenCalled();
+    expect(bridge.textContainerUpgrade).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    display.dispose();
+  });
+
+  it('shows the current setup prompt during transfer failure, then recovers the image page', async () => {
+    const { display, bridge, draw } = setup();
+    bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
+    await display.show(prompt);
+    expect(bridge.textContainerUpgrade).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('API key needed'),
+    }));
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(draw).toHaveBeenCalledWith('primary', prompt, expect.any(Number));
+    expect(bridge.updateImageRawData).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(0);
+    display.dispose();
+  });
+
   it('uses rebuild for recovery after a failed text update', async () => {
-    const { display, bridge } = setup();
+    const { display, bridge } = setup(false);
     bridge.textContainerUpgrade.mockResolvedValueOnce(false);
-    await display.show(hud);
-    await display.show(hud);
+    await display.show(prompt);
+    await display.show(prompt);
     expect(bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
     expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
     display.dispose();
@@ -264,10 +336,11 @@ describe('G2 market display', () => {
   it('falls back to text on invalid image size and does not leave a retry timer running', async () => {
     const { display, bridge } = setup();
     bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.imageSizeInvalid);
-    await display.show(hud, frame);
+    await display.show(frame);
     expect(bridge.rebuildPageContainer).toHaveBeenCalledWith(
       expect.objectContaining({
-        textObject: expect.arrayContaining([expect.objectContaining({ containerName: 'row1' })]),
+        containerTotalNum: 1,
+        textObject: [expect.objectContaining({ containerName: 'fallback', isEventCapture: 1 })],
       }),
     );
     expect(vi.getTimerCount()).toBe(0);
@@ -277,16 +350,16 @@ describe('G2 market display', () => {
 
 it('restores a lost native page on re-entry and uses the latest hidden selection', async () => {
   const { display, bridge, draw } = setup();
-  await display.show(hud, frame);
+  await display.show(frame);
   display.setActive(false);
-  await display.show(hud, { ...frame, label: 'while hidden' });
+  await display.show({ ...frame, timestamp: 'while hidden' });
   expect(bridge.updateImageRawData).toHaveBeenCalledTimes(4);
   display.setActive(true);
   await vi.advanceTimersByTimeAsync(50);
   expect(bridge.rebuildPageContainer).toHaveBeenCalledTimes(1);
   expect(draw).toHaveBeenCalledWith(
     'timestamp',
-    expect.objectContaining({ label: 'while hidden' }),
+    expect.objectContaining({ timestamp: 'while hidden' }),
     expect.any(Number),
   );
   display.dispose();

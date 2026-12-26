@@ -8,11 +8,10 @@ import {
   TextContainerProperty,
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk';
-import type { HudText } from '../formatters/priceFormatter';
-import { buildCryptoHudPage, updateCryptoHudPage } from './cryptoPage';
-import { createPainter, regions, type MarketFrame, type Region } from './marketImages';
-
-export type { MarketFrame } from './marketImages';
+import type { MarketFrame } from '../app';
+import { createPainter, regions, type Region } from './marketImages';
+import { prompts } from './prompts';
+import { buildFallbackPage, fallbackText, fallbackUpdate } from './textFallback';
 
 // The local simulator has no Bluetooth hop. Keep the SDK's 100 ms cadence on devices.
 const DEVICE_FRAME_MS = 100;
@@ -47,6 +46,20 @@ export function buildMarketPage() {
 type Draw = (region: Region, frame: MarketFrame, ms: number) => Uint8Array | number[];
 type Layout = 'text' | 'market';
 
+function changedRegions(prior: MarketFrame | undefined, frame: MarketFrame): Region[] {
+  if (!prior || prior.status !== frame.status) return ['primary', 'secondary', 'wave', 'timestamp'];
+  if (prompts[frame.status]) return [];
+
+  const changed: Region[] = [];
+  if (JSON.stringify(prior.quotes[0]) !== JSON.stringify(frame.quotes[0])) changed.push('primary');
+  if (JSON.stringify(prior.quotes.slice(1)) !== JSON.stringify(frame.quotes.slice(1))) changed.push('secondary');
+  if (prior.score !== frame.score) changed.push('wave');
+  if (prior.timestamp !== frame.timestamp || prior.page !== frame.page || prior.pages !== frame.pages) {
+    changed.push('timestamp');
+  }
+  return changed;
+}
+
 export function createDisplay(
   bridge: EvenAppBridge,
   setNotice: (message: string) => void,
@@ -61,8 +74,10 @@ export function createDisplay(
   let imagesEnabled = typeof bridge.updateImageRawData === 'function';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revision = 0;
+  let pageGeneration = 0;
+  let textLength = 0;
   let queue = Promise.resolve();
-  let latest: { text: HudText; frame?: MarketFrame } | undefined;
+  let latest: MarketFrame | undefined;
   let previous: MarketFrame | undefined;
   const start = performance.now();
 
@@ -72,6 +87,8 @@ export function createDisplay(
     current: () => boolean,
   ) {
     if (layout === target) return;
+    // A newer frame can reuse this page. Re-entry or reconnection needs a new one.
+    const generation = pageGeneration;
     const page = build();
     // The startup call is single-use, even if its result arrives after a lifecycle change.
     layout = null;
@@ -79,14 +96,14 @@ export function createDisplay(
     if (!started) {
       started = true;
       const result = await bridge.createStartUpPageContainer(page);
-      if (!current()) return;
       if (result === 0) {
-        layout = target;
+        if (generation === pageGeneration) layout = target;
         return;
       }
+      if (!current()) return;
     }
     const rebuilt = await bridge.rebuildPageContainer(new RebuildPageContainer(page.toJson()));
-    if (!current()) return;
+    if (generation !== pageGeneration) return;
     if (!rebuilt) throw new Error('Could not build G2 page');
     layout = target;
   }
@@ -111,8 +128,8 @@ export function createDisplay(
     queue = queue
       .then(async () => {
         if (!current() || !latest) return;
-        const { text, frame } = latest;
-        if (frame && imagesEnabled) {
+        const frame = latest;
+        if (imagesEnabled) {
           try {
             await ensureLayout('market', buildMarketPage, current);
             if (!current()) return;
@@ -120,25 +137,17 @@ export function createDisplay(
             if (animation) {
               await send('wave', frame);
             } else {
-              const prior = previous;
+              const changed = changedRegions(previous, frame);
               // An interrupted page can leave a partially written framebuffer.
               previous = undefined;
-              if (JSON.stringify(prior?.quotes[0]) !== JSON.stringify(frame.quotes[0])) {
-                await send('primary', frame);
+              for (const region of changed) {
+                await send(region, frame);
+                if (!current()) return;
               }
-              if (!current()) return;
-              if (JSON.stringify(prior?.quotes.slice(1)) !== JSON.stringify(frame.quotes.slice(1))) {
-                await send('secondary', frame);
-              }
-              if (!current()) return;
-              if (!prior || prior.score !== frame.score) await send('wave', frame);
-              if (!current()) return;
-              if (prior?.label !== frame.label) await send('timestamp', frame);
-              if (!current()) return;
               previous = frame;
               setNotice('');
             }
-            if (current() && frame.score !== undefined) {
+            if (current() && frame.status === 'ready' && frame.score !== undefined) {
               // Count drawing and transfer time toward the interval. Never queue catch-up frames.
               const elapsed = animation ? performance.now() - frameStart : 0;
               timer = setTimeout(() => {
@@ -154,15 +163,20 @@ export function createDisplay(
             } else {
               imagesEnabled = false;
             }
-            setNotice('Image updates unavailable. Showing text on G2.');
           }
         }
-        await ensureLayout('text', () => buildCryptoHudPage(text), current);
+        const text = fallbackText(frame);
+        await ensureLayout('text', () => {
+          textLength = text.length;
+          return buildFallbackPage(text);
+        }, current);
         if (!current()) return;
-        const results = await updateCryptoHudPage(bridge, text);
-        if (!current()) return;
-        if (results.some((ok) => !ok)) throw new Error('G2 text update failed');
-        if (!frame) setNotice('');
+        const ok = await bridge.textContainerUpgrade(fallbackUpdate(text, textLength));
+        if (!ok) throw new Error('G2 text update failed');
+        textLength = text.length;
+        if (current()) {
+          setNotice(typeof bridge.updateImageRawData === 'function' ? 'Image updates unavailable. Showing text on G2.' : '');
+        }
       })
       .catch(() => {
         if (!current()) return;
@@ -173,6 +187,7 @@ export function createDisplay(
   }
 
   function resetPage() {
+    pageGeneration++;
     layout = null;
     previous = undefined;
     imagesEnabled = typeof bridge.updateImageRawData === 'function';
@@ -195,8 +210,8 @@ export function createDisplay(
   });
 
   return {
-    show(text: HudText, frame?: MarketFrame) {
-      latest = { text, frame };
+    show(frame: MarketFrame) {
+      latest = frame;
       return schedule();
     },
     setActive(value: boolean) {
