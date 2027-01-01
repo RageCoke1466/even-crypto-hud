@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@noble/hashes": "2.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

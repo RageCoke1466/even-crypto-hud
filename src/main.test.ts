@@ -605,7 +605,12 @@ describe('phone UI shell', () => {
 
       fillText.mockClear();
       await click('[aria-label="Settings"]');
+      // Allow the loading frame to reach G2. Identical completed prices need no repaint.
+      priceState.holdNextRequest = true;
       await click('[data-action="clear"]');
+      expect(labels()).toContain('—');
+      priceState.release!();
+      await flushAsyncWork();
       expect(labels()).toContain('$62,914.00');
       expect(document.querySelector('.settings dl')?.textContent).toContain('10 min');
       expect(bridgeState.bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);

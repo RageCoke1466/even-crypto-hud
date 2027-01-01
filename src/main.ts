@@ -5,11 +5,12 @@ import { buildMarketView, type PriceFailure } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
 import { createDisplay } from './even/marketPage';
 import { createPublicWorkflow } from './coingecko/publicWorkflow';
-import { createDemoWorkflow, InvalidKeyError, resetDemoCooldown } from './coingecko/demoWorkflow';
+import { createDemoWorkflow, InvalidKeyError } from './coingecko/demoWorkflow';
 import { RateLimitError } from './coingecko/requests';
 import { createQuoteCache, QUOTE_MAX_AGE_MS } from './prices/quoteCache';
 import type { CryptoWatchlistSnapshot } from './prices/types';
 import {
+  API_KEY_SLOT,
   clearApiKeyFromBridgeStorage,
   createBrowserApiKeyStore,
   loadApiKeyFromBridgeStorage,
@@ -41,13 +42,15 @@ const watchlistStore = createBrowserWatchlistStore();
 const coinCatalogStore = createBrowserCoinCatalogStore();
 const renderPhone = mountPhone(root);
 const quoteCache = createQuoteCache(window.localStorage);
-let feed = selectWorkflow(keyStore.load());
+let activeKey = keyStore.load();
+let feed = selectWorkflow(activeKey);
 let catalogLoading = false;
 let catalogNotice = '';
 let priceRequest: AbortController | undefined;
 let requestedCoins: string | undefined;
+let priceDueAt = 0;
 let expiryTimer: number | undefined;
-let timer: number | undefined;
+let priceTimer: number | undefined;
 let startupTimer: number | undefined;
 let watchlist = watchlistStore.load();
 let catalog = coinCatalogStore.loadAny() ?? DEFAULT_WATCHLIST;
@@ -64,13 +67,21 @@ let storageWrites = Promise.resolve();
 type Bridge = Awaited<ReturnType<typeof connectEvenBridge>>;
 let evenBridge: Bridge | null = null;
 let pendingEdits: WatchlistEdit[] | null = null;
-let restoring = false;
+let syncingWatchlist = false;
 let unsubscribeEvenHubEvents: (() => void) | null = null;
 let display: ReturnType<typeof createDisplay> | undefined;
 let pageClosed = false;
 let glassesPageShuttingDown = false;
 
 function render() {
+  // Timers may be suspended in the background. Never replay an expired snapshot.
+  if (snapshot && Date.now() >= snapshot.updatedAt.getTime() + QUOTE_MAX_AGE_MS) {
+    snapshot = null;
+    quoteCache.clear();
+  }
+  if (snapshot?.marketActivity && !feed.currentWave()) {
+    snapshot = { ...snapshot, marketActivity: undefined };
+  }
   const { frame, message } = buildMarketView({ watchlist, page, snapshot, failure });
   renderPhone({
     watchlist,
@@ -84,7 +95,7 @@ function render() {
     onChange: changeWatchlist,
     onKey: changeKey,
     onPage: showPage,
-    onRefresh: () => void restoreSettings(true),
+    onRefresh: () => void syncWatchlist(true),
   });
   return frame;
 }
@@ -119,19 +130,17 @@ function selectWorkflow(key: string | null) {
 }
 
 function switchWorkflow(key: string | null, reason: 'edit' | 'restore') {
-  const previous = keyStore.load();
-  if (previous === key) return;
-  if (key) keyStore.save(key);
-  else keyStore.clear();
-  if (previous && key) resetDemoCooldown();
+  if (activeKey === key) return;
+  activeKey = key;
 
   const resumePrices = reason === 'edit' || requestedCoins !== undefined;
-  const resumeSearch = catalogLoading;
+  const resumeSearch = catalogLoading || !!catalogNotice;
   requestVersion++;
   priceRequest?.abort();
   priceRequest = undefined;
   requestedCoins = undefined;
-  window.clearTimeout(timer);
+  priceDueAt = 0;
+  window.clearTimeout(priceTimer);
   window.clearTimeout(expiryTimer);
   feed.dispose();
   feed = selectWorkflow(key);
@@ -141,13 +150,28 @@ function switchWorkflow(key: string | null, reason: 'edit' | 'restore') {
   catalogNotice = '';
   // The startup fallback can already be running while Even is still restoring the list.
   if (resumePrices) void refreshPrice(true);
+  else render();
   if (resumeSearch) void loadCatalog();
 }
 
-function changeKey(key: string) {
+function changeKey(input: string) {
+  const key = input.trim() || null;
+  if (key) keyStore.save(key);
+  else keyStore.clear();
   keyVersion++;
-  switchWorkflow(key.trim() || null, 'edit');
-  if (evenBridge) persistKey(evenBridge, keyStore.load());
+  switchWorkflow(key, 'edit');
+  if (evenBridge) persistKey(evenBridge, key);
+}
+
+function syncStoredKey() {
+  const key = keyStore.load();
+  if (activeKey === key) return;
+  keyVersion++;
+  switchWorkflow(key, 'restore');
+}
+
+function onStorage(event: StorageEvent) {
+  if (event.key === API_KEY_SLOT || event.key === null) syncStoredKey();
 }
 
 function changeWatchlist(edit: WatchlistEdit) {
@@ -202,8 +226,10 @@ async function restoreKey(bridge: Bridge) {
     const remote = await loadApiKeyFromBridgeStorage(bridge);
     if (pageClosed || keyVersion > 0) return;
     const local = keyStore.load();
-    if (remote) switchWorkflow(remote, 'restore');
-    else if (local) persistKey(bridge, local);
+    if (remote) {
+      keyStore.save(remote);
+      switchWorkflow(remote, 'restore');
+    } else if (local) persistKey(bridge, local);
   } catch {
     notice = 'Could not read the API key from Even storage.';
   }
@@ -213,8 +239,8 @@ function quoteIds() {
   return JSON.stringify(watchlist.map(coin => coin.id).sort());
 }
 
-async function restoreSettings(manual = false) {
-  if (restoring) return;
+async function syncWatchlist(manual = false) {
+  if (syncingWatchlist) return;
   const bridge = evenBridge;
   if (!bridge) {
     notice = 'Open in the Even app to sync your watchlist.';
@@ -222,13 +248,14 @@ async function restoreSettings(manual = false) {
     else render();
     return;
   }
-  restoring = true;
+  syncingWatchlist = true;
   try {
-    await Promise.all([restoreWatchlist(bridge, manual), manual ? undefined : restoreKey(bridge)]);
+    await restoreWatchlist(bridge, manual);
   } finally {
-    restoring = false;
+    syncingWatchlist = false;
   }
-  if (pageClosed) return;
+  // Before the fallback, wait for the initial key read. After it, apply the list independently.
+  if (pageClosed || (!manual && requestedCoins === undefined)) return;
   window.clearTimeout(startupTimer);
   // A slow bridge may finish after the startup timer already requested these coins.
   if (requestedCoins !== quoteIds()) await refreshPrice(true);
@@ -247,9 +274,11 @@ async function loadCatalog() {
     if (source !== feed || pageClosed) return;
     catalog = fetched;
     coinCatalogStore.save(fetched, new Date());
-  } catch {
+  } catch (error) {
     if (source !== feed || pageClosed) return;
-    catalogNotice = 'Using the locally available coin list. Reopen search to retry.';
+    catalogNotice = error instanceof InvalidKeyError
+      ? priceFailure(error).message
+      : 'Using the locally available coin list. Reopen search to retry.';
   } finally {
     if (source === feed && !pageClosed) {
       catalogLoading = false;
@@ -273,9 +302,11 @@ async function refreshPrice(reset = false) {
   priceRequest?.abort();
   requestedCoins = quoteIds();
   const version = ++requestVersion;
-  window.clearTimeout(timer);
+  priceDueAt = 0;
+  window.clearTimeout(priceTimer);
   if (reset) window.clearTimeout(expiryTimer);
   if (!watchlist.length) {
+    feed.cancelWave();
     priceRequest = undefined;
     failure = undefined;
     snapshot = null;
@@ -304,29 +335,35 @@ async function refreshPrice(reset = false) {
     if (error instanceof RateLimitError) delay = Math.max(1_000, error.retryAt - Date.now());
   }
   priceRequest = undefined;
-  window.clearTimeout(expiryTimer);
-  if (failure && snapshot) {
-    // Retry-After may outlast the cached quote. Expiry never triggers an early request.
-    expiryTimer = window.setTimeout(() => {
-      snapshot = null;
-      quoteCache.clear();
-      void publish();
-    }, snapshot.updatedAt.getTime() + QUOTE_MAX_AGE_MS - Date.now());
-  }
-  if (failure?.kind !== 'invalid-key') {
-    timer = window.setTimeout(() => void refreshPrice(), Math.min(delay, 2_147_483_647));
-  }
+  if (failure?.kind !== 'invalid-key') priceDueAt = Date.now() + delay;
+  schedulePrices();
   // Publish prices immediately. Wave data is independent of this watchlist.
   void publish();
   if (!failure && snapshot && !snapshot.marketActivity) await refreshWave(source);
 }
 
+function schedulePrices() {
+  window.clearTimeout(expiryTimer);
+  window.clearTimeout(priceTimer);
+  if (failure && snapshot) {
+    // A long Retry-After can outlast cached quotes. Expiring them must not issue a request.
+    const expiresAt = snapshot.updatedAt.getTime() + QUOTE_MAX_AGE_MS;
+    expiryTimer = window.setTimeout(() => void publish(), Math.max(0, expiresAt - Date.now()));
+  }
+  if (priceDueAt) {
+    const remaining = priceDueAt - Date.now();
+    priceTimer = window.setTimeout(() => void refreshPrice(), Math.min(Math.max(0, remaining), 2_147_483_647));
+  }
+}
+
+// Reserve room for a due quote before queuing three paced Wave requests.
+const QUOTE_PRIORITY_MS = 5_000;
+
 function onWaveExpired() {
-  if (pageClosed || failure || !snapshot?.marketActivity) return;
-  snapshot = { ...snapshot, marketActivity: undefined };
+  if (pageClosed || failure || !snapshot) return;
   void publish();
-  // An in-flight quote will start the wave after publishing the new prices.
-  if (!priceRequest) void refreshWave(feed);
+  // An imminent or in-flight quote starts the next Wave batch once prices are published.
+  if (!priceRequest && priceDueAt > Date.now() + QUOTE_PRIORITY_MS) void refreshWave(feed);
 }
 
 async function refreshWave(source: typeof feed) {
@@ -337,6 +374,10 @@ async function refreshWave(source: typeof feed) {
   await publish();
 }
 
+function startQuotes() {
+  if (!pageClosed && requestedCoins === undefined) void refreshPrice();
+}
+
 async function connect() {
   if (!hasEvenHostBridge(window)) {
     await refreshPrice();
@@ -344,9 +385,7 @@ async function connect() {
   }
   // Let Even restore an existing list and key before making the first public request.
   // A slow or unavailable bridge must not stall the phone.
-  startupTimer = window.setTimeout(() => {
-    if (requestedCoins === undefined) void refreshPrice();
-  }, 1500);
+  startupTimer = window.setTimeout(startQuotes, 1500);
   pendingEdits = [];
   try {
     const bridge = await connectEvenBridge();
@@ -358,13 +397,24 @@ async function connect() {
       render();
     });
     bindEvenHubEvents(evenBridge);
-    await restoreSettings();
+    if (requestedCoins !== undefined) void publish();
+    // Only the first request waits for both reads, and only until the startup timer fires.
+    await Promise.all([syncWatchlist(), restoreKey(bridge)]);
+    window.clearTimeout(startupTimer);
+    startQuotes();
   } catch {
     notice = 'Could not connect to G2.';
     window.clearTimeout(startupTimer);
     if (requestedCoins === undefined) await refreshPrice();
     else render();
   }
+}
+
+function resume() {
+  syncStoredKey();
+  void publish();
+  schedulePrices();
+  feed.scheduleWave();
 }
 
 function bindEvenHubEvents(bridge: Bridge): void {
@@ -378,6 +428,7 @@ function bindEvenHubEvents(bridge: Bridge): void {
         display?.setActive(false);
         return;
       case OsEventTypeList.FOREGROUND_ENTER_EVENT:
+        resume();
         display?.setActive(true);
         return;
       case OsEventTypeList.ABNORMAL_EXIT_EVENT:
@@ -443,10 +494,14 @@ async function shutDownGlassesPage(): Promise<void> {
 
 render();
 void connect();
+window.addEventListener('storage', onStorage);
+window.addEventListener('pageshow', resume);
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) {
     pageClosed = true;
-    window.clearTimeout(timer);
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('pageshow', resume);
+    window.clearTimeout(priceTimer);
     window.clearTimeout(expiryTimer);
     window.clearTimeout(startupTimer);
     priceRequest?.abort();

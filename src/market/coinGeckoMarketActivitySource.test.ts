@@ -57,7 +57,8 @@ describe('CoinGeckoMarketActivitySource', () => {
     });
     const source = new CoinGeckoMarketActivitySource(query);
 
-    await expect(source.getLatest()).resolves.toEqual({
+    const { signal } = new AbortController();
+    await expect(source.getLatest(signal)).resolves.toEqual({
       score: 56,
       volumeActivityScore: 38,
       volatilityActivityScore: 76,
@@ -67,7 +68,7 @@ describe('CoinGeckoMarketActivitySource', () => {
     });
     expect(query).toHaveBeenCalledTimes(3);
     for (const url of [GLOBAL_MARKET_URL, TOP_MARKETS_URL, TRENDING_URL]) {
-      expect(query).toHaveBeenCalledWith(url);
+      expect(query).toHaveBeenCalledWith(url, signal);
     }
   });
 

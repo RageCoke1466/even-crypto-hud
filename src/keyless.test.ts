@@ -27,6 +27,8 @@ const click = async (selector: string) => {
 };
 const limited = () => new Response('', { status: 429, headers: { 'Retry-After': '90' } });
 const keySlot = 'even-crypto:coingecko-api-key';
+const listSlot = 'even-crypto:watchlist';
+const priceKeys = () => priceCalls().map(url => url.searchParams.get('x_cg_demo_api_key'));
 async function setKey(key: string) {
   await click('[aria-label="Settings"]');
   if (key) {
@@ -289,6 +291,61 @@ it('does not let a repeated Demo key reset its limit or let a Demo cooldown bloc
   expect(priceCalls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual(['example', 'replacement', null]);
 });
 
+it('keeps separate Demo deadlines across replacements, public access and restarts', async () => {
+  localStorage.setItem(keySlot, 'first-key');
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  await setKey('');
+  await reopen();
+  await setKey('second-key');
+  expect(priceKeys()).toEqual(['first-key', null, null, 'second-key']);
+  await setKey('first-key');
+  await advance(88_000);
+  expect(priceKeys()).toHaveLength(4);
+  await advance(2_000);
+  expect(priceKeys().at(-1)).toBe('first-key');
+  expect(priceKeys()).toHaveLength(5);
+});
+
+it('does not forget a limited key when switching directly to another key and back', async () => {
+  localStorage.setItem(keySlot, 'first-key');
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  await setKey('second-key');
+  expect(JSON.stringify(localStorage)).not.toContain('first-key');
+  await setKey('first-key');
+  expect(priceKeys()).toEqual(['first-key', 'second-key']);
+});
+
+it('cancels an outstanding public quote and stays on Demo after an old response arrives', async () => {
+  let finish!: (response: Response) => void;
+  fetchFn.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await import('./main');
+  await advance(100);
+  await setKey('personal');
+  expect(fetchFn.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  finish(Response.json({ bitcoin: { usd: 1 } }));
+  await advance(300_000);
+  expect(preview()).toContain('$100.00');
+  expect(priceKeys()).toEqual([null, 'personal', 'personal']);
+  expect(calls().slice(1).every(url => url.searchParams.get('x_cg_demo_api_key') === 'personal')).toBe(true);
+});
+
+it.each(['storage', 'pageshow', 'clear'])('stops using a key removed in another window on %s', async action => {
+  localStorage.setItem(keySlot, 'old-key');
+  await import('./main');
+  await advance(100);
+  localStorage.removeItem(keySlot);
+  if (action === 'clear') await setKey('');
+  if (action === 'storage') window.dispatchEvent(new StorageEvent('storage', { key: keySlot }));
+  if (action === 'pageshow') window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  await advance(300_000);
+  expect(priceKeys()).toEqual(['old-key', null]);
+  expect(document.querySelector('aside')?.textContent).toContain('10 min');
+});
+
 it('never sends superseded public quotes when the list is cleared during Wave loading', async () => {
   await import('./main');
   await advance(900);
@@ -300,6 +357,54 @@ it('never sends superseded public quotes when the list is cleared during Wave lo
   await advance(12_000);
   expect(priceCalls()).toHaveLength(1);
   expect(preview()).toContain('Watchlist empty');
+});
+
+it('cancels queued Wave requests when the last coin is removed', async () => {
+  localStorage.setItem(listSlot, JSON.stringify([{ id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' }]));
+  await import('./main');
+  await advance(100);
+  await click('[data-action="edit"]');
+  await click('[aria-label="Remove BTC"]');
+  await advance(6_000);
+  expect(preview()).toContain('Watchlist empty');
+  expect(calls().map(url => url.pathname)).toEqual(['/api/v3/simple/price']);
+});
+
+it('prioritizes the due public quote over Wave at 30 minutes', async () => {
+  await import('./main');
+  await advance(30 * 60_000 - 1);
+  const before = calls().length;
+  await advance(5_000);
+  expect(calls().slice(before).map(url => url.pathname)).toEqual([
+    '/api/v3/simple/price', '/api/v3/global', '/api/v3/coins/markets', '/api/v3/search/trending',
+  ]);
+});
+
+it('backs off a failed Wave batch independently of successful Demo quotes', async () => {
+  localStorage.setItem(keySlot, 'demo');
+  // A small delay in the 5-minute quote makes the next Wave timer fire first.
+  await import('./main');
+  await advance(299_000);
+  fetchFn.mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return Response.json(quotes);
+  });
+  await advance(600_950);
+  const before = calls().length;
+  const respond = fetchFn.getMockImplementation()!;
+  fetchFn.mockImplementation(async (url, init) =>
+    new URL(url).pathname.endsWith('/global') ? new Response('', { status: 503 }) : respond(url, init));
+  try {
+    await advance(5 * 60_000 + 500);
+    expect(priceCalls()).toHaveLength(5);
+    expect(calls().slice(before).filter(url => url.pathname.endsWith('/global'))).toHaveLength(1);
+    expect(preview()).toContain('$100.00');
+  } finally {
+    fetchFn.mockImplementation(respond);
+  }
+  await advance(10 * 60_000 + 500);
+  expect(waveCalls()).toHaveLength(3);
+  expect(document.querySelector('[data-role="preview"] svg')).toBeTruthy();
 });
 
 it.each([null, 'demo'])('recovers when the response body stalls after HTTP 200 (key %s)', async key => {
@@ -328,14 +433,17 @@ it.each([null, 'demo'])('recovers when the response body stalls after HTTP 200 (
 });
 
 async function withBridge(getLocalStorage: (slot: string) => Promise<string>) {
+  let emit!: (event: { sysEvent: { eventType: number } }) => void;
+  const text = vi.fn(async (_data: { content: string }) => true);
   vi.doMock('./even/bridge', () => ({
     hasEvenHostBridge: () => true,
     connectEvenBridge: async () => ({
       getLocalStorage,
       setLocalStorage: async () => true,
-      onEvenHubEvent: () => () => {},
+      onEvenHubEvent: (listener: typeof emit) => { emit = listener; return () => {}; },
       createStartUpPageContainer: async () => 0,
-      textContainerUpgrade: async () => true,
+      rebuildPageContainer: async () => true,
+      textContainerUpgrade: text,
     }),
   }));
   try {
@@ -343,7 +451,91 @@ async function withBridge(getLocalStorage: (slot: string) => Promise<string>) {
   } finally {
     vi.doUnmock('./even/bridge');
   }
+  return { text, systemEvent: (eventType: number) => emit({ sysEvent: { eventType } }) };
 }
+
+it('applies a late Even watchlist and allows manual sync while the key read is stalled', async () => {
+  localStorage.setItem(listSlot, '[]');
+  let saved = JSON.stringify([{ id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC' }]);
+  const bridge = await withBridge(async slot => {
+    if (slot === keySlot) return new Promise<string>(() => {});
+    await new Promise(resolve => setTimeout(resolve, 1900));
+    return saved;
+  });
+  await advance(1600);
+  expect(preview()).toContain('Watchlist empty');
+  await advance(500);
+  expect(priceCalls().map(url => url.searchParams.get('ids'))).toEqual(['bitcoin']);
+  expect(bridge.text.mock.calls.at(-1)?.[0].content).toContain('$100.00');
+  saved = '[]';
+  await click('[data-action="refresh-watchlist"]');
+  await advance(2000);
+  expect(preview()).toContain('Watchlist empty');
+  expect(bridge.text.mock.calls.at(-1)?.[0].content).not.toContain('$100.00');
+});
+
+it('immediately clears fallback quotes when an empty Even list arrives before the key', async () => {
+  await withBridge(async slot => {
+    if (slot === keySlot) return new Promise<string>(() => {});
+    await new Promise(resolve => setTimeout(resolve, 6000));
+    return '[]';
+  });
+  await advance(2000);
+  expect(preview()).toContain('$100.00');
+  await advance(4200);
+  expect(preview()).toContain('Watchlist empty');
+  await advance(600_000);
+  expect(priceCalls()).toHaveLength(1);
+});
+
+it('discards expired cached quotes before replaying the glasses page after suspension', async () => {
+  const { OsEventTypeList } = await import('@evenrealities/even_hub_sdk');
+  const { text, systemEvent } = await withBridge(async () => '');
+  await advance(5000);
+  fetchFn.mockResolvedValueOnce(new Response('', { status: 429, headers: { 'Retry-After': '7200' } }));
+  await advance(600_000);
+  expect(preview()).toContain('CACHED');
+  systemEvent(OsEventTypeList.FOREGROUND_EXIT_EVENT);
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  text.mockClear();
+  vi.setSystemTime(Date.now() + 61 * 60_000);
+  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  systemEvent(OsEventTypeList.FOREGROUND_ENTER_EVENT);
+  await advance(100);
+  expect(text.mock.calls.length).toBeGreaterThan(0);
+  expect(text.mock.calls.every(([update]) => !update.content.includes('$100.00'))).toBe(true);
+  expect(preview()).toContain('RATE LIMITED');
+  expect(priceCalls()).toHaveLength(2);
+});
+
+it('rechecks the Wave and quote deadlines on foreground entry even without a pageshow event', async () => {
+  const { OsEventTypeList } = await import('@evenrealities/even_hub_sdk');
+  const { systemEvent } = await withBridge(async () => '');
+  await advance(5000);
+  systemEvent(OsEventTypeList.FOREGROUND_EXIT_EVENT);
+  vi.setSystemTime(Date.now() + 16 * 60_000);
+  systemEvent(OsEventTypeList.FOREGROUND_ENTER_EVENT);
+  await advance(100);
+  expect(priceCalls()).toHaveLength(2);
+  expect(preview()).toContain('WAVE —');
+  await advance(5000);
+  expect(waveCalls()).toHaveLength(2);
+  expect(document.querySelector('[data-role="preview"] svg')).toBeTruthy();
+});
+
+it('recalculates the remaining cache lifetime when resuming part way through a cooldown', async () => {
+  await import('./main');
+  await advance(5000);
+  fetchFn.mockResolvedValueOnce(new Response('', { status: 429, headers: { 'Retry-After': '7200' } }));
+  await advance(600_000);
+  vi.setSystemTime(Date.now() + 48 * 60_000);
+  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  await advance(100);
+  expect(preview()).toContain('CACHED');
+  await advance(2 * 60_000);
+  expect(preview()).toContain('RATE LIMITED');
+  expect(priceCalls()).toHaveLength(2);
+});
 
 it('does not restart a public query when a slow key read confirms the same workflow', async () => {
   await withBridge(async slot => {
@@ -360,14 +552,15 @@ it('does not restart a public query when a slow key read confirms the same workf
   expect(priceCalls()[0].searchParams.get('ids')).toBe('bitcoin');
 });
 
-it('resumes an in-progress catalog search when Even restores a Demo key', async () => {
+it.each(['in-progress', 'failed'])('resumes a catalog search (%s) when Even restores a Demo key', async state => {
   await withBridge(async slot => {
     if (slot !== keySlot) return '[]';
     await new Promise(resolve => setTimeout(resolve, 900));
     return 'restored';
   });
   await advance(100);
-  fetchFn.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+  if (state === 'failed') fetchFn.mockResolvedValueOnce(limited());
+  else fetchFn.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
     init?.signal?.addEventListener('abort', () => reject(new Error('Cancelled')));
   }));
   const search = document.querySelector<HTMLInputElement>('#coin-search')!;
@@ -375,10 +568,36 @@ it('resumes an in-progress catalog search when Even restores a Demo key', async 
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'doge');
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await advance(200);
-  expect(document.querySelector('.results')?.textContent).toContain('Loading coins');
+  expect(document.body.textContent).toContain(state === 'failed' ? 'Reopen search' : 'Loading coins');
   await advance(1000);
   expect(calls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual([null, 'restored']);
   expect(document.querySelector('.results')?.textContent).toContain('DOGE');
+});
+
+it('explains an invalid Demo key when search is the only request on an empty list', async () => {
+  localStorage.setItem(listSlot, '[]');
+  localStorage.setItem(keySlot, 'invalid');
+  await import('./main');
+  await advance(100);
+  fetchFn.mockResolvedValueOnce(new Response('', { status: 401 }));
+  document.querySelector<HTMLInputElement>('#coin-search')!.focus();
+  await advance(100);
+  expect(document.querySelector('aside')?.textContent).toContain('Settings');
+  expect(priceCalls()).toHaveLength(0);
+});
+
+it('gives a newly saved key priority over an older key still loading from Even', async () => {
+  await withBridge(async slot => {
+    if (slot !== keySlot) return '';
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    return 'older-key';
+  });
+  await advance(1600);
+  await setKey('new-key');
+  await advance(300_000);
+  expect(priceKeys()).toEqual([null, 'new-key', 'new-key']);
+  expect(localStorage.getItem(keySlot)).toBe('new-key');
+  expect(document.querySelector('aside')?.textContent).toContain('5 min');
 });
 
 it('switches to a late Demo key even when the Even list is still unavailable', async () => {

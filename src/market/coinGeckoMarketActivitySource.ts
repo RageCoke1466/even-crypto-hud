@@ -93,11 +93,11 @@ interface MarketTotals {
 export class CoinGeckoMarketActivitySource {
   constructor(private readonly query: Query) {}
 
-  async getLatest(): Promise<MarketActivitySnapshot> {
+  async getLatest(signal?: AbortSignal): Promise<MarketActivitySnapshot> {
     const [globalMarket, topMarkets, trending] = await Promise.all([
-      this.query<CoinGeckoGlobalMarketResponse>(GLOBAL_MARKET_URL),
-      this.query<CoinGeckoMarketCoin[]>(TOP_MARKETS_URL),
-      this.query<CoinGeckoTrendingResponse>(TRENDING_URL).catch(() => undefined),
+      this.query<CoinGeckoGlobalMarketResponse>(GLOBAL_MARKET_URL, signal),
+      this.query<CoinGeckoMarketCoin[]>(TOP_MARKETS_URL, signal),
+      this.query<CoinGeckoTrendingResponse>(TRENDING_URL, signal).catch(() => undefined),
     ]);
 
     const totals = parseGlobalMarketTotals(globalMarket);

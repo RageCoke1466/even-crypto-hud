@@ -40,9 +40,11 @@ Public access shares a rate limit with other users on the same network. To use y
 2. In the [Developer Dashboard](https://www.coingecko.com/en/developers/dashboard), open **API Keys**. Copy an existing Demo key or choose **+ Add New Key** to create one.
 3. Return to **Settings** in Crypto HUD on your phone. Paste only the key into **CoinGecko Demo API key** and tap **Save key** to return to the watchlist. Use a Demo key for this endpoint.
 
+Saving a key immediately switches prices, search and Market Wave to Demo access. If CoinGecko limits your key, Crypto HUD waits and retries with the same key. If the key is invalid, replace it or tap **Clear saved key** to return to public access.
+
 For these steps on your phone, expand **How to get a free Demo key** below the input. Tap **Copy link** and paste the address in your browser. If copying is unavailable, type the displayed address manually.
 
-Keep your key out of screenshots, issues and support messages. If a key is exposed, revoke it in CoinGecko and replace it in Crypto HUD. **Clear saved key** switches back to public access and removes the saved key. For screenshots of the signup process, see [CoinGecko's official guide](https://support.coingecko.com/articles/9471335603-user-guide-how-to-sign-up-for-coingecko-demo-api-and-generate-an-api-key).
+Keep your key out of screenshots, issues and support messages. If a key is exposed, revoke it in CoinGecko and replace it in Crypto HUD. For screenshots of the signup process, see [CoinGecko's official guide](https://support.coingecko.com/articles/9471335603-user-guide-how-to-sign-up-for-coingecko-demo-api-and-generate-an-api-key).
 
 ## Read the display
 

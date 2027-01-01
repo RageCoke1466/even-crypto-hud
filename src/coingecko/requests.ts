@@ -25,17 +25,19 @@ function retryDelay(header: string | null, fallback: number): number {
 // Keep only the retry deadline on the phone. No URLs, keys or auth headers.
 function readDeadline(slot: string): number {
   try {
-    const time = Number(localStorage.getItem(slot));
-    return Number.isFinite(time) && time > Date.now() ? time : 0;
+    const value = localStorage.getItem(slot);
+    const time = Number(value);
+    if (Number.isFinite(time) && time > Date.now()) return time;
+    if (value !== null) localStorage.removeItem(slot);
+    return 0;
   } catch {
     return 0;
   }
 }
 
-export function saveDeadline(slot: string, time: number) {
+function saveDeadline(slot: string, time: number) {
   try {
-    if (time) localStorage.setItem(slot, String(time));
-    else localStorage.removeItem(slot);
+    localStorage.setItem(slot, String(time));
   } catch {
     // The active queue still enforces its cooldown without persistent storage.
   }
@@ -51,7 +53,7 @@ interface QueueOptions {
 export function createRequests({ cooldownSlot, spacingMs, fetchFn = fetch.bind(globalThis) }: QueueOptions) {
   let queue = Promise.resolve();
   let nextStart = 0;
-  let retryAt = readDeadline(cooldownSlot);
+  let retryAt = 0;
   let backoff = INITIAL_BACKOFF_MS;
   let disposed = false;
   let current: AbortController | undefined;
@@ -63,6 +65,9 @@ export function createRequests({ cooldownSlot, spacingMs, fetchFn = fetch.bind(g
       const wait = nextStart - Date.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
       if (disposed || signal?.aborted) throw new Error('Cancelled');
+      // Another window can receive a longer cooldown while this request waits in the queue.
+      retryAt = readDeadline(cooldownSlot);
+      if (Date.now() < retryAt) throw new RateLimitError(retryAt);
       nextStart = Date.now() + spacingMs;
       const controller = new AbortController();
       current = controller;
@@ -72,8 +77,9 @@ export function createRequests({ cooldownSlot, spacingMs, fetchFn = fetch.bind(g
       try {
         const response = await fetchFn(url, { signal: controller.signal });
         if (controller.signal.aborted) throw new Error('Cancelled');
-        if (response.status === 429) {
-          retryAt = Date.now() + retryDelay(response.headers.get('Retry-After'), backoff);
+        const retryAfter = response.headers.get('Retry-After');
+        if (response.status === 429 || (response.status === 503 && retryAfter)) {
+          retryAt = Math.max(readDeadline(cooldownSlot), Date.now() + retryDelay(retryAfter, backoff));
           saveDeadline(cooldownSlot, retryAt);
           backoff = Math.min(backoff * 2, 300_000);
           throw new RateLimitError(retryAt);
@@ -82,8 +88,6 @@ export function createRequests({ cooldownSlot, spacingMs, fetchFn = fetch.bind(g
         // Keep the timeout and cancellation active until the entire body arrives.
         const data = await response.json() as T;
         if (controller.signal.aborted) throw new Error('Cancelled');
-        if (retryAt) saveDeadline(cooldownSlot, 0);
-        retryAt = 0;
         backoff = INITIAL_BACKOFF_MS;
         return data;
       } catch (error) {

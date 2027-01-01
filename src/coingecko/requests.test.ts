@@ -40,6 +40,47 @@ describe('CoinGecko request queue', () => {
     await expect(requests.getJson('price')).resolves.toEqual([]);
   });
 
+  it('observes a deadline written by another open window during the pacing delay', async () => {
+    vi.useFakeTimers();
+    const fetchFn = vi.fn(async () => Response.json({}));
+    const requests = createRequests({ cooldownSlot: 'test-retry-at', spacingMs: 1_200, fetchFn });
+    await requests.getJson('price');
+    const queued = requests.getJson('wave');
+    await vi.advanceTimersByTimeAsync(100);
+    const retryAt = Date.now() + 60_000;
+    localStorage.setItem('test-retry-at', String(retryAt));
+    const blocked = expect(queued).rejects.toMatchObject({ retryAt });
+    await vi.advanceTimersByTimeAsync(1200);
+    await blocked;
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(requests.getJson('price')).resolves.toEqual({});
+    expect(localStorage.getItem('test-retry-at')).toBeNull();
+  });
+
+  it('does not shorten an existing cooldown on a concurrent response', async () => {
+    const retryAt = Date.now() + 600_000;
+    const fetchFn = async () => {
+      localStorage.setItem('test-retry-at', String(retryAt));
+      return new Response('', { status: 429, headers: { 'Retry-After': '30' } });
+    };
+    const requests = createRequests({ cooldownSlot: 'test-retry-at', spacingMs: 0, fetchFn });
+    await expect(requests.getJson('price')).rejects.toMatchObject({ retryAt });
+    expect(localStorage.getItem('test-retry-at')).toBe(String(retryAt));
+  });
+
+  it('honors an explicit Retry-After on temporary service failures', async () => {
+    vi.useFakeTimers();
+    const fetchFn = vi.fn().mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '90' } }))
+      .mockResolvedValue(Response.json({}));
+    const requests = createRequests({ cooldownSlot: 'test-retry-at', spacingMs: 0, fetchFn });
+    await expect(requests.getJson('wave')).rejects.toMatchObject({ retryAt: Date.now() + 90_000 });
+    await vi.advanceTimersByTimeAsync(89_999);
+    await expect(requests.getJson('price')).rejects.toBeInstanceOf(RateLimitError);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(requests.getJson('price')).resolves.toEqual({});
+  });
+
   it('backs off on repeated 429s with no headers and resets after success', async () => {
     vi.useFakeTimers();
     const fetchFn = vi.fn().mockResolvedValueOnce(new Response('', {status: 429}))

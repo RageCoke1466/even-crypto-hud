@@ -22,38 +22,63 @@ interface FeedOptions {
 export function createFeed({ access, query, onWaveExpired, dispose: disposeRequests }: FeedOptions) {
   const market = new CoinGeckoMarketActivitySource(query);
   let wave: MarketActivitySnapshot | undefined;
-  let expiresAt = 0;
+  let nextWaveAt = 0;
   let waveTimer: number | undefined;
   let disposed = false;
-  let pending: Promise<MarketActivitySnapshot | undefined> | undefined;
+  let pending: { controller: AbortController; result: Promise<MarketActivitySnapshot | undefined> } | undefined;
+
+  function scheduleWave() {
+    window.clearTimeout(waveTimer);
+    if (!nextWaveAt || disposed) return;
+    waveTimer = window.setTimeout(() => {
+      nextWaveAt = 0;
+      wave = undefined;
+      onWaveExpired();
+    }, Math.max(0, nextWaveAt - Date.now()));
+  }
+
+  function cancelWave() {
+    pending?.controller.abort();
+    pending = undefined;
+  }
 
   return {
     access,
     prices: new CoinGeckoPriceSource(query),
     catalog: new CoinGeckoCoinCatalogSource(query),
     currentWave() {
-      return Date.now() < expiresAt ? wave : undefined;
+      return Date.now() < nextWaveAt ? wave : undefined;
     },
+    scheduleWave,
+    cancelWave,
     fetchWave() {
-      if (!pending) {
-        const started = Date.now();
-        pending = market.getLatest().then(result => {
-          if (disposed) return undefined;
-          wave = result;
-          expiresAt = started + WAVE_INTERVAL_MS;
-          window.clearTimeout(waveTimer);
-          waveTimer = window.setTimeout(() => {
-            wave = undefined;
-            onWaveExpired();
-          }, Math.max(0, expiresAt - Date.now()));
-          return wave;
-        }).catch(() => undefined).finally(() => { pending = undefined; });
-      }
-      return pending;
+      if (pending) return pending.result;
+      const started = Date.now();
+      if (disposed || started < nextWaveAt) return Promise.resolve(wave);
+      window.clearTimeout(waveTimer);
+      wave = undefined;
+      nextWaveAt = 0;
+      const controller = new AbortController();
+      const result = market.getLatest(controller.signal).catch(() => {
+        // Stop the rest of the batch if a required endpoint failed.
+        controller.abort();
+        return undefined;
+      }).then(activity => {
+        if (pending?.controller !== controller) return undefined;
+        pending = undefined;
+        // A failed attempt also consumes this interval. Price refreshes must not restart it.
+        nextWaveAt = started + WAVE_INTERVAL_MS;
+        wave = Date.now() < nextWaveAt ? activity : undefined;
+        scheduleWave();
+        return wave;
+      });
+      pending = { controller, result };
+      return result;
     },
     dispose() {
       disposed = true;
       window.clearTimeout(waveTimer);
+      cancelWave();
       disposeRequests();
     },
   };
