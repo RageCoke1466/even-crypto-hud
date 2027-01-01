@@ -1,10 +1,10 @@
-import { buildCoinGeckoUrl, InvalidKeyError } from '../coingecko/auth';
+import type { Query } from '../coingecko/requests';
 import type { MarketActivitySnapshot } from './types';
 
-const GLOBAL_MARKET_URL = 'https://api.coingecko.com/api/v3/global';
+const GLOBAL_MARKET_URL = '/global';
 const TOP_MARKETS_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
-const TRENDING_URL = 'https://api.coingecko.com/api/v3/search/trending';
+  '/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
+const TRENDING_URL = '/search/trending';
 const GLOBAL_VOLUME_WEIGHT = 0.7;
 const TOP_COIN_VOLUME_WEIGHT = 0.3;
 const VOLUME_SCORE_MIN_TURNOVER_PERCENT = 2;
@@ -50,13 +50,6 @@ const STABLECOIN_SYMBOLS = new Set([
   'lusd',
 ]);
 
-type FetchFn = typeof fetch;
-
-interface CoinGeckoMarketActivitySourceOptions {
-  apiKey?: string | null;
-  fetchFn?: FetchFn;
-}
-
 interface CoinGeckoGlobalMarketResponse {
   data?: {
     total_market_cap?: {
@@ -98,19 +91,13 @@ interface MarketTotals {
 }
 
 export class CoinGeckoMarketActivitySource {
-  private readonly apiKey?: string | null;
-  private readonly fetchFn: FetchFn;
-
-  constructor(options: CoinGeckoMarketActivitySourceOptions) {
-    this.apiKey = options.apiKey?.trim();
-    this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
-  }
+  constructor(private readonly query: Query) {}
 
   async getLatest(): Promise<MarketActivitySnapshot> {
     const [globalMarket, topMarkets, trending] = await Promise.all([
-      this.fetchJson<CoinGeckoGlobalMarketResponse>(GLOBAL_MARKET_URL),
-      this.fetchJson<CoinGeckoMarketCoin[]>(TOP_MARKETS_URL),
-      this.fetchJson<CoinGeckoTrendingResponse>(TRENDING_URL).catch(() => undefined),
+      this.query<CoinGeckoGlobalMarketResponse>(GLOBAL_MARKET_URL),
+      this.query<CoinGeckoMarketCoin[]>(TOP_MARKETS_URL),
+      this.query<CoinGeckoTrendingResponse>(TRENDING_URL).catch(() => undefined),
     ]);
 
     const totals = parseGlobalMarketTotals(globalMarket);
@@ -129,24 +116,6 @@ export class CoinGeckoMarketActivitySource {
       updatedAt,
       provider: 'coingecko',
     };
-  }
-
-  private async fetchJson<T>(url: string): Promise<T> {
-    const response = await this.fetchFn(buildCoinGeckoUrl(url, this.apiKey));
-
-    if (this.apiKey && (response.status === 401 || response.status === 403)) {
-      throw new InvalidKeyError();
-    }
-
-    if (response.status === 429) {
-      throw new Error('CoinGecko market activity rate limit reached');
-    }
-
-    if (!response.ok) {
-      throw new Error(`CoinGecko market activity request failed with status ${response.status}`);
-    }
-
-    return (await response.json()) as T;
   }
 }
 

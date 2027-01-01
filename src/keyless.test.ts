@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const quotes = { bitcoin: { usd: 100, usd_24h_change: 2 }, ethereum: { usd: 19 }, solana: { usd: 5 }, ripple: { usd: 1 } };
 const globalMarket = { data: { total_market_cap: { usd: 100 }, total_volume: { usd: 3 }, updated_at: 1798800000 } };
-const fetchFn = vi.fn(async (input: string) => {
+const fetchFn = vi.fn(async (input: string, _init?: RequestInit) => {
   switch (new URL(input).pathname) {
     case '/api/v3/simple/price': return Response.json(quotes);
     case '/api/v3/global': return Response.json(globalMarket);
@@ -26,6 +26,25 @@ const click = async (selector: string) => {
   await advance(15);
 };
 const limited = () => new Response('', { status: 429, headers: { 'Retry-After': '90' } });
+const keySlot = 'even-crypto:coingecko-api-key';
+async function setKey(key: string) {
+  await click('[aria-label="Settings"]');
+  if (key) {
+    document.querySelector<HTMLInputElement>('#coingecko-key')!.value = key;
+    await click('.key-form button[type=submit]');
+  } else {
+    await click('[data-action="clear"]');
+    await click('[aria-label="Back to watchlist"]');
+  }
+}
+
+async function reopen() {
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+  vi.resetModules();
+  document.body.innerHTML = '<div id="app"></div>';
+  await import('./main');
+  await advance(100);
+}
 
 beforeEach(() => {
   vi.resetModules();
@@ -158,7 +177,7 @@ it('waits after a cold-start 429 and accepts a personal Demo key immediately', a
 });
 
 it('explains an invalid personal key and clearing it restores public quotes', async () => {
-  window.localStorage.setItem('even-crypto:coingecko-api-key', 'invalid');
+  window.localStorage.setItem(keySlot, 'invalid');
   fetchFn.mockResolvedValueOnce(new Response('', {status: 401}));
   await import('./main');
   await advance(100);
@@ -198,7 +217,7 @@ it('does not queue another quote request if a retry is still pending', async () 
 });
 
 it('does not surface transport messages that may contain a personal key', async () => {
-  window.localStorage.setItem('even-crypto:coingecko-api-key', 'private-example');
+  window.localStorage.setItem(keySlot, 'private-example');
   fetchFn.mockImplementationOnce(async url => { throw new TypeError('Request failed for ' + url); });
   await import('./main');
   await advance(100);
@@ -229,13 +248,168 @@ it('keeps live prices and suppresses queued work when the wave gets a 429', asyn
 it('shows the cached quote on reopening offline and never treats public denial as an invalid key', async () => {
   await import('./main');
   await advance(5_000);
-  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
-  vi.resetModules();
-  document.body.innerHTML = '<div id="app"></div>';
   fetchFn.mockResolvedValueOnce(new Response('', { status: 403 }));
-  await import('./main');
-  await advance(100);
+  await reopen();
   expect(preview()).toContain('CACHED');
   expect(preview()).toContain('$100.00');
   expect(document.body.textContent).not.toContain('API key');
+});
+
+it('keeps the public cooldown across Demo access, clearing the key and reopening', async () => {
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  await setKey('example');
+  expect(preview()).toContain('$100.00');
+  await setKey('');
+  expect(preview()).toContain('CACHED');
+  await reopen();
+  await advance(88_000);
+  expect(priceCalls()).toHaveLength(2);
+  await advance(2_000);
+  expect(priceCalls().map(url => url.searchParams.has('x_cg_demo_api_key'))).toEqual([false, true, false]);
+  expect(preview()).not.toContain('CACHED');
+});
+
+it('does not let a repeated Demo key reset its limit or let a Demo cooldown block a new key or public access', async () => {
+  window.localStorage.setItem(keySlot, 'example');
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  await setKey('example');
+  await reopen();
+  expect(priceCalls()).toHaveLength(1);
+  expect(preview()).toContain('RATE LIMITED');
+  fetchFn.mockResolvedValueOnce(limited());
+  await setKey('replacement');
+  expect(priceCalls()).toHaveLength(2);
+  expect(preview()).toContain('RATE LIMITED');
+  await setKey('');
+  expect(preview()).toContain('$100.00');
+  expect(priceCalls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual(['example', 'replacement', null]);
+});
+
+it('never sends superseded public quotes when the list is cleared during Wave loading', async () => {
+  await import('./main');
+  await advance(900);
+  await click('[data-action="edit"]');
+  for (const symbol of ['XRP', 'SOL', 'ETH', 'BTC']) {
+    await click('[aria-label="Remove ' + symbol + '"]');
+    await advance(200);
+  }
+  await advance(12_000);
+  expect(priceCalls()).toHaveLength(1);
+  expect(preview()).toContain('Watchlist empty');
+});
+
+it.each([null, 'demo'])('recovers when the response body stalls after HTTP 200 (key %s)', async key => {
+  if (key) window.localStorage.setItem(keySlot, key);
+  const interval = (key ? 5 : 10) * 60_000;
+  await import('./main');
+  await advance(5_000);
+  let signal: AbortSignal | undefined;
+  fetchFn.mockImplementationOnce(async (_url, init) => {
+    signal = init?.signal ?? undefined;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"bitcoin":'));
+        signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+      },
+    }));
+  });
+  await advance(interval + 8_000);
+  expect(signal?.aborted).toBe(true);
+  expect(preview()).toContain('CACHED');
+  expect(document.querySelector('[data-role="preview"] svg')).toBeNull();
+  await advance(interval);
+  expect(priceCalls()).toHaveLength(3);
+  expect(preview()).toContain('$100.00');
+  expect(preview()).not.toContain('CACHED');
+});
+
+async function withBridge(getLocalStorage: (slot: string) => Promise<string>) {
+  vi.doMock('./even/bridge', () => ({
+    hasEvenHostBridge: () => true,
+    connectEvenBridge: async () => ({
+      getLocalStorage,
+      setLocalStorage: async () => true,
+      onEvenHubEvent: () => () => {},
+      createStartUpPageContainer: async () => 0,
+      textContainerUpgrade: async () => true,
+    }),
+  }));
+  try {
+    await import('./main');
+  } finally {
+    vi.doUnmock('./even/bridge');
+  }
+}
+
+it('does not restart a public query when a slow key read confirms the same workflow', async () => {
+  await withBridge(async slot => {
+    if (slot !== keySlot) return JSON.stringify([{ id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC' }]);
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    return '';
+  });
+  await advance(1550);
+  expect(preview()).toContain('$100.00');
+  await advance(100);
+  expect(preview()).toContain('$100.00');
+  await advance(6500);
+  expect(priceCalls()).toHaveLength(1);
+  expect(priceCalls()[0].searchParams.get('ids')).toBe('bitcoin');
+});
+
+it('resumes an in-progress catalog search when Even restores a Demo key', async () => {
+  await withBridge(async slot => {
+    if (slot !== keySlot) return '[]';
+    await new Promise(resolve => setTimeout(resolve, 900));
+    return 'restored';
+  });
+  await advance(100);
+  fetchFn.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('Cancelled')));
+  }));
+  const search = document.querySelector<HTMLInputElement>('#coin-search')!;
+  search.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'doge');
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await advance(200);
+  expect(document.querySelector('.results')?.textContent).toContain('Loading coins');
+  await advance(1000);
+  expect(calls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual([null, 'restored']);
+  expect(document.querySelector('.results')?.textContent).toContain('DOGE');
+});
+
+it('switches to a late Demo key even when the Even list is still unavailable', async () => {
+  await withBridge(async slot => {
+    if (slot !== keySlot) return new Promise<string>(() => {});
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    return 'restored';
+  });
+  await advance(1600);
+  expect(priceCalls()).toHaveLength(1);
+  await advance(500);
+  expect(priceCalls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual([null, 'restored']);
+  expect(document.querySelector('aside')?.textContent).toContain('5 min');
+  await advance(300_000);
+  expect(priceCalls()).toHaveLength(3);
+});
+
+it('ignores a key restored after the page was closed with a search in flight', async () => {
+  await withBridge(async slot => {
+    if (slot !== keySlot) return '[]';
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return 'restored';
+  });
+  await advance(100);
+  fetchFn.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('Cancelled')));
+  }));
+  document.querySelector<HTMLInputElement>('#coin-search')!.focus();
+  await advance(200);
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+  await advance(2_000);
+  expect(calls()).toHaveLength(1);
+  expect(localStorage.getItem(keySlot)).toBeNull();
 });

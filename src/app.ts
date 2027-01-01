@@ -3,10 +3,6 @@ import type { CryptoWatchlistSnapshot } from './prices/types';
 import { getWatchlistPage, getWatchlistPageCount } from './settings/watchlistPaging';
 import type { WatchlistCoin } from './settings/watchlistStore';
 
-export function priceRefreshMinutes(hasKey: boolean): number {
-  return hasKey ? 5 : 10;
-}
-
 export const WAVE_REFRESH_MINUTES = 15;
 
 export interface PriceFailure {

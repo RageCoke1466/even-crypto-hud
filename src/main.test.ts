@@ -22,7 +22,6 @@ const bridgeState = vi.hoisted(() => ({
 }));
 
 const priceState = vi.hoisted(() => ({
-  requestedApiKeys: [] as (string | null)[],
   requestedCoinIds: [] as string[][],
   nextError: null as Error | null,
   holdNextRequest: false,
@@ -54,13 +53,6 @@ vi.mock('./prices/coinCatalogSource', () => ({
 
 vi.mock('./prices/coingeckoPriceSource', () => ({
   CoinGeckoPriceSource: class {
-    private readonly apiKey: string | null;
-
-    constructor(options: { apiKey: string | null }) {
-      this.apiKey = options.apiKey;
-      priceState.requestedApiKeys.push(options.apiKey);
-    }
-
     async getPrices(coins: WatchlistCoin[]) {
       priceState.requestedCoinIds.push(coins.map((coin) => coin.id));
 
@@ -141,7 +133,6 @@ describe('phone UI shell', () => {
       bridgeState.evenHubCallbacks.push(callback);
       return () => undefined;
     });
-    priceState.requestedApiKeys = [];
     priceState.release = null;
     priceState.requestedCoinIds = [];
     priceState.nextError = null;
@@ -180,7 +171,7 @@ describe('phone UI shell', () => {
     expect(document.querySelectorAll('[data-role="watchlist-chip"]')).toHaveLength(4);
     expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('$62,914.00');
     expect(priceState.requestedCoinIds).toEqual([['bitcoin', 'ethereum', 'solana', 'ripple']]);
-    expect(priceState.requestedApiKeys).toEqual([null]);
+    expect(document.querySelector('aside')?.textContent).toContain('10 min');
   });
 
   it('opens a separate settings screen and discards unsaved changes on return', async () => {
@@ -319,7 +310,7 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     expect(document.querySelector('.featured')?.textContent).toContain('ETH');
     expect(input.value).toBe('');
-    expect(priceState.requestedApiKeys).toEqual([null]);
+    expect(document.querySelector('aside')?.textContent).toContain('10 min');
   });
 
   it('restores a non-first pin and pages the preview without fetching again', async () => {
@@ -363,7 +354,8 @@ describe('phone UI shell', () => {
     priceState.nextError = new Error('Old keyed response');
     priceState.release!();
     await flushAsyncWork();
-    expect(priceState.requestedApiKeys).toEqual(['test', null]);
+    expect(priceState.requestedCoinIds).toHaveLength(2);
+    expect(document.querySelector('aside')?.textContent).toContain('10 min');
     expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('$62,914.00');
     expect(document.body.textContent).not.toContain('Old keyed response');
     expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
@@ -480,7 +472,8 @@ describe('phone UI shell', () => {
     bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
     await import('./main');
     await flushAsyncWork();
-    expect(priceState.requestedApiKeys).toEqual(['saved']);
+    expect(document.querySelector('aside')?.textContent).toContain('5 min');
+    expect(window.localStorage.getItem(keySlot)).toBe('saved');
     await click('[data-action="pin"]');
     expect(bridgeState.bridge.setLocalStorage).not.toHaveBeenCalled();
     unavailable = false;
@@ -514,7 +507,7 @@ describe('phone UI shell', () => {
     expect(document.querySelector('#coingecko-key')).toBeNull();
     expect(document.body.innerHTML).not.toContain('cg_demo_saved');
     expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBe('cg_demo_saved');
-    expect(priceState.requestedApiKeys).toEqual([]);
+    expect(priceState.requestedCoinIds).toHaveLength(0);
     expect(document.querySelector('[data-role="message"]')?.textContent).toBe(
       'Add a coin to your watchlist to start updates.',
     );
@@ -614,7 +607,7 @@ describe('phone UI shell', () => {
       await click('[aria-label="Settings"]');
       await click('[data-action="clear"]');
       expect(labels()).toContain('$62,914.00');
-      expect(priceState.requestedApiKeys.at(-1)).toBeNull();
+      expect(document.querySelector('.settings dl')?.textContent).toContain('10 min');
       expect(bridgeState.bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
       expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
       expect(bridgeState.bridge.textContainerUpgrade).not.toHaveBeenCalled();

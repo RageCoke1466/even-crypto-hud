@@ -6,7 +6,8 @@ import {
   type CoinCatalogEntry, type WatchlistCoin, type WatchlistEdit,
 } from '../settings/watchlistStore';
 import logo from '../../assets/logo/crypto-hud-logo.png';
-import { priceRefreshMinutes, type MarketFrame } from '../app';
+import type { MarketFrame } from '../app';
+import type { Access } from '../coingecko/feed';
 import { Settings } from './Settings';
 import { Preview } from './Preview';
 
@@ -14,7 +15,7 @@ interface PhoneProps {
   watchlist: WatchlistCoin[];
   catalog: CoinCatalogEntry[];
   frame: MarketFrame;
-  hasKey: boolean;
+  access: Access;
   catalogLoading: boolean;
   onSearch: () => void;
   message: string;
@@ -102,7 +103,7 @@ function Watchlist({watchlist, frame: {page}, catalog, catalogLoading, onSearch,
 }
 
 function Phone(props: PhoneProps) {
-  const {frame, hasKey} = props;
+  const {frame, access} = props;
   const failed = frame.status === 'error' || frame.status === 'invalid-key' || frame.status === 'rate-limited';
   const [settings, setSettings] = useState(false);
   const gear = useRef<HTMLButtonElement>(null);
@@ -133,13 +134,13 @@ function Phone(props: PhoneProps) {
         <aside>
           <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
           {props.notice && <p role="status">{props.notice}</p>}
-          <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {priceRefreshMinutes(hasKey)} min</span>
+          <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {access.priceMinutes} min</span>
             <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
           </div>
         </aside>
       </div>
     </Activity>
-    {settings && <Settings hasKey={hasKey} onKey={props.onKey} notice={props.notice} onBack={() => setSettings(false)} />}
+    {settings && <Settings access={access} onKey={props.onKey} notice={props.notice} onBack={() => setSettings(false)} />}
   </>;
 }
 

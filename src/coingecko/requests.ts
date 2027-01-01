@@ -1,10 +1,18 @@
-const PUBLIC_INTERVAL_MS = 1_200;
 const TIMEOUT_MS = 12_000;
 const INITIAL_BACKOFF_MS = 60_000;
+
+export const API_ROOT = 'https://api.coingecko.com/api/v3';
+export type Query = <T>(path: `/${string}`, signal?: AbortSignal) => Promise<T>;
 
 export class RateLimitError extends Error {
   constructor(readonly retryAt: number) {
     super('CoinGecko rate limit reached');
+  }
+}
+
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`CoinGecko request failed with status ${status}`);
   }
 }
 
@@ -14,51 +22,86 @@ function retryDelay(header: string | null, fallback: number): number {
   return Number.isFinite(ms) && ms > 0 ? ms : fallback;
 }
 
-// One queue per access mode. A 429 also stops waiting catalog and Market Wave calls.
-export function createRequests(hasKey: boolean, fetchFn: typeof fetch = fetch.bind(globalThis)) {
+// Keep only the retry deadline on the phone. No URLs, keys or auth headers.
+function readDeadline(slot: string): number {
+  try {
+    const time = Number(localStorage.getItem(slot));
+    return Number.isFinite(time) && time > Date.now() ? time : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveDeadline(slot: string, time: number) {
+  try {
+    if (time) localStorage.setItem(slot, String(time));
+    else localStorage.removeItem(slot);
+  } catch {
+    // The active queue still enforces its cooldown without persistent storage.
+  }
+}
+
+interface QueueOptions {
+  cooldownSlot: string;
+  spacingMs: number;
+  fetchFn?: typeof fetch;
+}
+
+// Each workflow owns a queue. Prices, search and Wave share its rate limit.
+export function createRequests({ cooldownSlot, spacingMs, fetchFn = fetch.bind(globalThis) }: QueueOptions) {
   let queue = Promise.resolve();
   let nextStart = 0;
-  let retryAt = 0;
+  let retryAt = readDeadline(cooldownSlot);
   let backoff = INITIAL_BACKOFF_MS;
   let disposed = false;
   let current: AbortController | undefined;
 
-  const request: typeof fetch = (url, init) => {
+  function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     const task = queue.then(async () => {
-      if (disposed) throw new Error('Cancelled');
+      if (disposed || signal?.aborted) throw new Error('Cancelled');
       if (Date.now() < retryAt) throw new RateLimitError(retryAt);
       const wait = nextStart - Date.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-      if (disposed) throw new Error('Cancelled');
-      if (!hasKey) nextStart = Date.now() + PUBLIC_INTERVAL_MS;
+      if (disposed || signal?.aborted) throw new Error('Cancelled');
+      nextStart = Date.now() + spacingMs;
       const controller = new AbortController();
       current = controller;
-      const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      const abort = () => controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      const timeout = setTimeout(abort, TIMEOUT_MS);
       try {
-        // A WebView can include the authenticated URL in a network error.
-        let response: Response;
-        try {
-          response = await fetchFn(url, { ...init, signal: controller.signal });
-        } catch {
-          throw new Error('Could not reach CoinGecko. Refresh to retry.');
-        }
+        const response = await fetchFn(url, { signal: controller.signal });
+        if (controller.signal.aborted) throw new Error('Cancelled');
         if (response.status === 429) {
           retryAt = Date.now() + retryDelay(response.headers.get('Retry-After'), backoff);
+          saveDeadline(cooldownSlot, retryAt);
           backoff = Math.min(backoff * 2, 300_000);
           throw new RateLimitError(retryAt);
         }
-        if (response.ok) backoff = INITIAL_BACKOFF_MS;
-        return response;
+        if (!response.ok) throw new HttpError(response.status);
+        // Keep the timeout and cancellation active until the entire body arrives.
+        const data = await response.json() as T;
+        if (controller.signal.aborted) throw new Error('Cancelled');
+        if (retryAt) saveDeadline(cooldownSlot, 0);
+        retryAt = 0;
+        backoff = INITIAL_BACKOFF_MS;
+        return data;
+      } catch (error) {
+        if (error instanceof RateLimitError || error instanceof HttpError) throw error;
+        // Never surface transport or parsing errors that may contain a request URL.
+        throw new Error('Could not reach CoinGecko. Refresh to retry.');
       } finally {
+        signal?.removeEventListener('abort', abort);
         clearTimeout(timeout);
         current = undefined;
       }
     });
     queue = task.then(() => {}, () => {});
     return task;
-  };
+  }
+
   return {
-    fetch: request,
+    getJson,
     dispose() {
       disposed = true;
       current?.abort();

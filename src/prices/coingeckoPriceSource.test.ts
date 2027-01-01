@@ -10,32 +10,19 @@ const watchlist: WatchlistCoin[] = [
 ];
 
 describe('CoinGeckoPriceSource', () => {
-  it('fetches a watchlist with query-string auth to avoid browser preflights', async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          bitcoin: { usd: 67412.42, usd_24h_change: -1.23 },
-          ethereum: { usd: 3540.12, usd_24h_change: 0 },
-          solana: { usd: 172.4, usd_24h_change: null },
-          ripple: { usd: 2.41 },
-        }),
-        {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        },
-      ),
-    );
-
-    const source = new CoinGeckoPriceSource({
-      apiKey: 'cg_demo_123',
-      fetchFn,
-      now: () => new Date('2026-06-07T21:32:00.000Z'),
+  it('queries every watchlist coin by ID in a single request', async () => {
+    const query = vi.fn().mockResolvedValue({
+      bitcoin: { usd: 67412.42, usd_24h_change: -1.23 },
+      ethereum: { usd: 3540.12, usd_24h_change: 0 },
+      solana: { usd: 172.4, usd_24h_change: null },
+      ripple: { usd: 2.41 },
     });
-
+    const source = new CoinGeckoPriceSource(query, () => new Date('2026-06-07T21:32:00.000Z'));
     const snapshot = await source.getPrices(watchlist);
 
-    expect(fetchFn).toHaveBeenCalledWith(
-      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin%2Cethereum%2Csolana%2Cripple&vs_currencies=usd&precision=full&include_24hr_change=true&x_cg_demo_api_key=cg_demo_123',
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      '/simple/price?ids=bitcoin%2Cethereum%2Csolana%2Cripple&vs_currencies=usd&precision=full&include_24hr_change=true', undefined,
     );
     expect(snapshot).toEqual({
       quoteSymbol: 'USD',
@@ -74,30 +61,8 @@ describe('CoinGeckoPriceSource', () => {
     });
   });
 
-  it('reports auth and rate-limit failures as stable messages', async () => {
-    const fetchFn = vi.fn(async () => new Response('nope', { status: 429 }));
-    const source = new CoinGeckoPriceSource({
-      apiKey: 'cg_demo_123',
-      fetchFn,
-      now: () => new Date('2026-06-07T21:32:00.000Z'),
-    });
-
-    await expect(source.getPrices([watchlist[0]])).rejects.toThrow('CoinGecko rate limit reached');
-  });
-
   it('reports an empty response as a stable message', async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(JSON.stringify({ bitcoin: {} }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-    const source = new CoinGeckoPriceSource({
-      apiKey: 'cg_demo_123',
-      fetchFn,
-      now: () => new Date('2026-06-07T21:32:00.000Z'),
-    });
-
+    const source = new CoinGeckoPriceSource(vi.fn().mockResolvedValue({ bitcoin: {} }));
     await expect(source.getPrices([watchlist[0]])).rejects.toThrow(
       'CoinGecko response did not include requested USD prices',
     );

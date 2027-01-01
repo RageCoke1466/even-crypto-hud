@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { priceRefreshMinutes, WAVE_REFRESH_MINUTES } from '../app';
+import { WAVE_REFRESH_MINUTES } from '../app';
+import type { Access } from '../coingecko/feed';
 
 interface SettingsProps {
-  hasKey: boolean;
+  access: Access;
   notice: string;
   onKey: (key: string) => void;
   onBack: () => void;
@@ -39,7 +40,8 @@ function DemoKeyGuide() {
   </details>;
 }
 
-export function Settings({hasKey, notice, onKey, onBack}: SettingsProps) {
+export function Settings({access, notice, onKey, onBack}: SettingsProps) {
+  const hasKey = access.mode === 'demo';
   return <section className="settings" aria-labelledby="settings-title"
     onKeyDown={event => { if (event.key === 'Escape') onBack(); }}>
     <header>
@@ -55,7 +57,7 @@ export function Settings({hasKey, notice, onKey, onBack}: SettingsProps) {
     <dl>
       <div><dt>Provider</dt><dd>CoinGecko</dd></div>
       <div><dt>Access</dt><dd>{hasKey ? 'Personal Demo key' : 'Public'}</dd></div>
-      <div><dt>Prices</dt><dd>{priceRefreshMinutes(hasKey)} min</dd></div>
+      <div><dt>Prices</dt><dd>{access.priceMinutes} min</dd></div>
       <div><dt>Market Wave</dt><dd>{WAVE_REFRESH_MINUTES} min</dd></div>
     </dl>
     <form className="key-form" onSubmit={event => {
