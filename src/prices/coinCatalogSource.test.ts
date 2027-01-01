@@ -2,26 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { CoinGeckoCoinCatalogSource } from './coinCatalogSource';
 
 describe('CoinGeckoCoinCatalogSource', () => {
-  it('fetches the CoinGecko catalog with query-string auth and normalizes symbols', async () => {
-    const fetchFn = vi.fn(async () =>
-      new Response(JSON.stringify([{ id: 'bitcoin', symbol: 'btc', name: 'Bitcoin' }]), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-
-    const source = new CoinGeckoCoinCatalogSource({ apiKey: 'cg_demo_123', fetchFn });
+  it('queries the coin catalog and normalizes symbols', async () => {
+    const query = vi.fn().mockResolvedValue([{ id: 'bitcoin', symbol: 'btc', name: 'Bitcoin' }]);
+    const source = new CoinGeckoCoinCatalogSource(query);
 
     await expect(source.getCoins()).resolves.toEqual([{ id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' }]);
-    expect(fetchFn).toHaveBeenCalledWith(
-      'https://api.coingecko.com/api/v3/coins/list?x_cg_demo_api_key=cg_demo_123',
-    );
+    expect(query).toHaveBeenCalledWith('/coins/list');
   });
 
-  it('reports auth and rate-limit failures with stable messages', async () => {
-    const fetchFn = vi.fn(async () => new Response('nope', { status: 429 }));
-    const source = new CoinGeckoCoinCatalogSource({ apiKey: 'cg_demo_123', fetchFn });
-
-    await expect(source.getCoins()).rejects.toThrow('CoinGecko rate limit reached');
+  it('rejects responses that are not lists', async () => {
+    const source = new CoinGeckoCoinCatalogSource(vi.fn().mockResolvedValue({}));
+    await expect(source.getCoins()).rejects.toThrow('CoinGecko coin catalog response was not a list');
   });
 });

@@ -31,6 +31,25 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .icon-button { display: grid; place-items: center; color: var(--ink) }
 .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .gear { margin-right: -9px }
+.cooldown {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2;
+  background: var(--bg); padding-block: 8px 4px;
+}
+.cooldown-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border-radius: 13px; border: 1px solid light-dark(#efdaa8, #624c24);
+  background: light-dark(#fff5dc, #352b19); color: light-dark(#704309, #ffdc96);
+}
+.cooldown-bar > svg { flex: none }
+.cooldown-bar strong { font-weight: 650; letter-spacing: -.2px }
+.cooldown-bar p { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 1px; font-size: 12px }
+.cooldown-bar p > span + span { border-left: 1px solid light-dark(#dec48e, #826c3d); padding-left: 8px }
+.cooldown-bar [role=timer] { font-weight: 650 }
+.cooldown-bar button {
+  display: flex; align-items: center; gap: 2px; flex: none; color: inherit;
+  margin: 0 -5px 0 auto; padding-inline: 4px; font-size: 13px; font-weight: 650;
+}
+.cooldown-bar button:active { background: light-dark(#f8e7bd, #493a1f) }
 .optic {
   background: #030e07; color: #a2ffaf; border-radius: 15px;
   aspect-ratio: 2; container-type: inline-size; overflow: hidden;
@@ -38,8 +57,6 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 }
 .empty-hud { height: 50cqw; display: grid; place-content: center; gap: 3cqw; text-align: center; font-size: 3.7cqw; color: #80dd94 }
 .empty-hud strong { font-size: 5.45cqw; color: #b4ffbf }
-.empty-hud button { padding: 0 16px; background: #173523; color: #a2ffaf; font: 550 14px/1.3 -apple-system, BlinkMacSystemFont, sans-serif }
-.empty-hud button:active:not(:disabled) { background: #245035 }
 .quotes { height: 36.7cqw; padding: 3cqw 6cqw 0; display: grid; grid-template-columns: 1fr 1fr }
 .quotes.solo { grid-template-columns: 1fr; text-align: center }
 .primary, .secondary, .mini { display: flex; flex-direction: column; min-width: 0; justify-content: center }
@@ -73,7 +90,8 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .settings dl div + div { border-top: 1px solid var(--line) }
 .settings dt, .settings > p { color: var(--sub) }
 .settings dd { margin: 0; font-weight: 550; text-align: right }
-.key-label { margin-bottom: 12px }
+.key-label { margin-bottom: 6px }
+.key-help { color: var(--sub); margin-bottom: 14px; line-height: 1.5 }
 .key-label label { font-size: 17px; letter-spacing: -.4px; font-weight: 650 }
 .key-label span { white-space: nowrap; border-radius: 7px; background: var(--soft); color: var(--sub); padding: 4px 8px; font-size: 12px; font-weight: 550 }
 .key-label .saved { background: var(--tint); color: var(--accent) }
@@ -116,10 +134,16 @@ h2 { font-size: 19px; letter-spacing: -.5px }
 .search input { color: var(--ink) }
 .results li { overflow-wrap: anywhere; gap: 12px }
 aside { color: var(--sub); margin-top: 14px; font-size: 12px; overflow-wrap: anywhere }
+aside a { color: inherit }
 aside div { flex-wrap: wrap; gap: 0 10px }
 @media(max-width: 385px) {
   #app { padding-inline: 12px }
   .asset { gap: 6px }
   .name { display: none }
   .moves { margin-right: -10px }
+}
+@media(max-width: 355px) {
+  .cooldown-bar { gap: 7px; padding-inline: 9px }
+  .cooldown-bar p { flex-direction: column }
+  .cooldown-bar p > span + span { border-left: none; padding-left: 0 }
 }

@@ -23,33 +23,38 @@ Pin one coin on your phone and keep it in view as you scroll through your watchl
   </tbody>
 </table>
 
-*Crypto HUD 0.3.5 with sample prices, captured in a mobile browser and the Even Hub simulator.*
+*Sample prices shown in a mobile browser and the Even Hub simulator.*
 
 ## Get started
 
 1. Pair your Even G2 with the Even Realities App (2.2.10 or later) and open Crypto HUD in Even Hub.
-2. Tap the **Settings** gear in the top right or choose **Set up CoinGecko** in the empty preview. [Get a free CoinGecko Demo API key](#get-a-free-coingecko-demo-api-key) or paste your existing Demo key and tap **Save key**.
+2. View BTC, ETH, SOL and XRP on first launch. Starting with 0.3.6, public quotes work without a CoinGecko account or key. Saved lists, including an empty list, take precedence.
 3. Search by symbol, name or CoinGecko ID and tap **Add**. Use **Edit** to reorder or remove coins.
 4. Tap the pin next to a coin to keep it on every page. Tap it again to return to the first coin in your list. Pinning preserves the list order.
 
-### Get a free CoinGecko Demo API key
+### Optional CoinGecko Demo key
+
+Public access shares a rate limit with other users on the same network. To use your own quota, tap the **Settings** gear and save a personal Demo key. Your existing key continues to work after an update.
 
 1. Open [CoinGecko API pricing](https://www.coingecko.com/en/api/pricing) in your browser. Choose the free **Demo** plan, sign in or create an account, and complete the signup form.
 2. In the [Developer Dashboard](https://www.coingecko.com/en/developers/dashboard), open **API Keys**. Copy an existing Demo key or choose **+ Add New Key** to create one.
-3. Return to **Settings** in Crypto HUD on your phone. Paste only the key into **CoinGecko Demo API key** and tap **Save key** to return to the watchlist. Add a coin to see its price. The app uses the Demo API, so a Pro key will not work here.
+3. Return to **Settings** in Crypto HUD on your phone. Paste only the key into **CoinGecko Demo API key** and tap **Save key** to return to the watchlist. Use a Demo key for this endpoint.
+
+Saving a key immediately switches prices, search and Market Wave to Demo access. If CoinGecko limits your key, Crypto HUD waits and retries with the same key. If the key is invalid, replace it or tap **Clear saved key** to return to public access.
 
 For these steps on your phone, expand **How to get a free Demo key** below the input. Tap **Copy link** and paste the address in your browser. If copying is unavailable, type the displayed address manually.
 
-Keep your key out of screenshots, issues and support messages. If a key is exposed, revoke it in CoinGecko and replace it in Crypto HUD. **Clear saved key** removes the app's copy. For screenshots of the signup process, see [CoinGecko's official guide](https://support.coingecko.com/articles/9471335603-user-guide-how-to-sign-up-for-coingecko-demo-api-and-generate-an-api-key).
+Keep your key out of screenshots, issues and support messages. If a key is exposed, revoke it in CoinGecko and replace it in Crypto HUD. For screenshots of the signup process, see [CoinGecko's official guide](https://support.coingecko.com/articles/9471335603-user-guide-how-to-sign-up-for-coingecko-demo-api-and-generate-an-api-key).
 
 ## Read the display
 
 - **On G2**, scroll down for the next page or up for the previous one. The left side stays fixed while the right side cycles through the other coins in groups of three.
 - **On your phone**, tap a coin marked with a page number to jump to its page or use the arrows below the preview. The pause button stops the wave in the phone preview only.
-- **Market Wave** shows activity across the crypto market. The wave grows taller and moves faster as activity rises. It combines CoinGecko data on trading volume, volatility and trending coins. Check the arrow and percentage beside each coin for price direction.
-- **Last update** shows the local time of the latest price snapshot. Crypto HUD checks CoinGecko every five minutes while the app is running.
+- **Market Wave** shows activity across the crypto market. The wave grows taller and moves faster as activity rises. It combines CoinGecko data on trading volume, volatility and trending coins. The app reuses the activity score for up to 15 minutes. If trending data is missing, it uses the other two signals. Check the arrow and percentage beside each coin for price direction.
+- **Last update** shows the local time of the latest price snapshot. While active, Crypto HUD refreshes prices every 10 minutes with public access or every 5 minutes with a personal Demo key.
+- **CACHED** marks previously fetched quotes during a temporary outage or rate limit. The app keeps the last successful prices on the phone for up to an hour, preserves the original time and pauses Market Wave. It retries automatically. With no recent quotes, G2 shows a status message instead.
 
-Crypto HUD is read-only. It has no trading or wallet connection. The app saves your key on the phone and syncs it with Even storage when available. Open **Settings** to check the data source and refresh interval, replace your key or clear it. The network permission in `app.json` allows requests only to `https://api.coingecko.com`.
+Crypto HUD is read-only. It has no trading or wallet connection. If you add a key, the app saves it on the phone and syncs it with Even storage when available. Open **Settings** to check the data source and refresh interval, replace your key or clear it. The network permission in `app.json` allows requests only to `https://api.coingecko.com`.
 
 ## Development
 
@@ -62,7 +67,7 @@ pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-Open the local URL printed by Vite. The dev server listens on `127.0.0.1` by default. The app caches the CoinGecko catalog for 30 minutes.
+Open the local URL printed by Vite. The dev server listens on `127.0.0.1` by default. The app loads the CoinGecko catalog when you open search and caches it for 30 minutes.
 
 ### Run the simulator
 

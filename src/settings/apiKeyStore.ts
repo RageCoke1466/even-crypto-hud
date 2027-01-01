@@ -1,4 +1,4 @@
-const DEFAULT_KEY = 'even-crypto:coingecko-api-key';
+export const API_KEY_SLOT = 'even-crypto:coingecko-api-key';
 
 interface StorageLike {
   getItem(key: string): string | null;
@@ -11,7 +11,7 @@ interface BridgeStorageLike {
   setLocalStorage(key: string, value: string): Promise<boolean>;
 }
 
-export function createApiKeyStore(storage: StorageLike, key = DEFAULT_KEY) {
+export function createApiKeyStore(storage: StorageLike, key = API_KEY_SLOT) {
   return {
     load(): string | null {
       return normalizeApiKey(storage.getItem(key));
@@ -27,7 +27,7 @@ export function createApiKeyStore(storage: StorageLike, key = DEFAULT_KEY) {
 
 export async function loadApiKeyFromBridgeStorage(
   bridgeStorage: BridgeStorageLike,
-  key = DEFAULT_KEY,
+  key = API_KEY_SLOT,
 ): Promise<string | null> {
   return normalizeApiKey(await bridgeStorage.getLocalStorage(key));
 }
@@ -35,14 +35,14 @@ export async function loadApiKeyFromBridgeStorage(
 export async function saveApiKeyToBridgeStorage(
   bridgeStorage: BridgeStorageLike,
   apiKey: string,
-  key = DEFAULT_KEY,
+  key = API_KEY_SLOT,
 ): Promise<boolean> {
   return bridgeStorage.setLocalStorage(key, apiKey.trim());
 }
 
 export async function clearApiKeyFromBridgeStorage(
   bridgeStorage: BridgeStorageLike,
-  key = DEFAULT_KEY,
+  key = API_KEY_SLOT,
 ): Promise<boolean> {
   return bridgeStorage.setLocalStorage(key, '');
 }

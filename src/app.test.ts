@@ -15,22 +15,35 @@ const snapshot: CryptoWatchlistSnapshot = {
     updatedAt, provider: 'coingecko',
   },
 };
-const saved = { watchlist, page: 0, snapshot, hasKey: true, priceError: '' };
+const saved = { watchlist, page: 0, snapshot };
 
 describe('market view', () => {
-  it.each([
-    [false, watchlist, '', 'missing-key', 'Open Settings to add your CoinGecko Demo API key.'],
-    [false, [], '', 'missing-key', 'Open Settings to add your CoinGecko Demo API key.'],
-    [true, [], '', 'empty', 'Add a coin to your watchlist to start updates.'],
-    [true, watchlist, 'Provider error', 'error', 'Provider error'],
-  ] as const)('clears stale prices, time and wave on %s / %j / %s', (hasKey, items, priceError, status, message) => {
-    const view = buildMarketView({ ...saved, watchlist: [...items], hasKey, priceError });
-    expect(view.message).toBe(message);
-    expect(view.frame.status).toBe(status);
+  it('allows public prices and respects an empty watchlist', () => {
+    expect(buildMarketView(saved).frame.status).toBe('ready');
+    const empty = buildMarketView({ ...saved, watchlist: [] });
+    expect(empty.frame).toEqual({ status: 'empty', page: 0, pages: 1, quotes: [] });
+  });
+
+  it('keeps only matching cached quotes with their original time and no wave', () => {
+    const failure = { kind: 'cooldown', message: 'Will retry.' } as const;
+    const view = buildMarketView({ ...saved, failure });
+    expect(view.frame).toMatchObject({ status: 'stale', timestamp: '14:32' });
+    expect(view.frame.quotes[0].price).toBe('$67,412.42');
+    expect(view.frame.score).toBeUndefined();
+    expect(view.message).toContain('14:32');
+    expect(view.message).toContain('Will retry.');
+    const unknown = [{ id: 'unknown', symbol: 'BTC', name: 'Other' }];
+    expect(buildMarketView({ ...saved, failure, watchlist: unknown }).frame.status).toBe('loading');
+  });
+
+  it.each(['error', 'cooldown', 'invalid-key'] as const)('keeps %s details off G2 without cached prices', kind => {
+    const failure = { kind, message: 'Phone message' };
+    const view = buildMarketView({ ...saved, snapshot: null, failure });
+    expect(view.frame.status).toBe(kind === 'cooldown' ? 'loading' : kind);
     expect(view.frame.quotes.every(q => q.price === '—' && q.change === '—')).toBe(true);
     expect(view.frame.score).toBeUndefined();
     expect(view.frame.timestamp).toBeUndefined();
-    expect(JSON.stringify(view.frame)).not.toContain('Provider error');
+    expect(JSON.stringify(view.frame)).not.toContain('Phone message');
   });
 
   it('uses placeholders and the selected page while loading', () => {

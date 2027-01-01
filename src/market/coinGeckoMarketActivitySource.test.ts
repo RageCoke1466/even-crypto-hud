@@ -1,28 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CoinGeckoMarketActivitySource } from './coinGeckoMarketActivitySource';
 
-const GLOBAL_MARKET_URL = 'https://api.coingecko.com/api/v3/global';
+const GLOBAL_MARKET_URL = '/global';
 const TOP_MARKETS_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
-const TRENDING_URL = 'https://api.coingecko.com/api/v3/search/trending';
-const TRENDING_MARKETS_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,solana&price_change_percentage=24h';
-const API_KEY = 'cg_demo_123';
+  '/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
+const TRENDING_URL = '/search/trending';
 
 describe('CoinGeckoMarketActivitySource', () => {
   it('combines volume, volatility, and trending activity into a CoinGecko-only score', async () => {
-    const fetchFn = vi.fn(async (url: string | URL | Request) => {
-      switch (String(url)) {
-        case withDemoKey(GLOBAL_MARKET_URL):
-          return jsonResponse({
+    const query = vi.fn().mockImplementation(async (url: string) => {
+      switch (url) {
+        case GLOBAL_MARKET_URL:
+          return {
             data: {
               total_market_cap: { usd: 1000 },
               total_volume: { usd: 50 },
               updated_at: 1779878351,
             },
-          });
-        case withDemoKey(TOP_MARKETS_URL):
-          return jsonResponse([
+          };
+        case TOP_MARKETS_URL:
+          return [
             {
               id: 'bitcoin',
               symbol: 'btc',
@@ -44,39 +41,24 @@ describe('CoinGeckoMarketActivitySource', () => {
               total_volume: 1000,
               price_change_percentage_24h: 20,
             },
-          ]);
-        case withDemoKey(TRENDING_URL):
-          return jsonResponse({
+          ];
+        case TRENDING_URL:
+          return {
             coins: [
-              { item: { id: 'bitcoin' } },
-              { item: { id: 'tether' } },
-              { item: { id: 'solana' } },
+              { item: { id: 'bitcoin', data: { market_cap_btc: '100', total_volume_btc: '6.8', price_change_percentage_24h: { usd: 3.3 } } } },
+              { item: { id: 'tether', data: { market_cap_btc: '200', total_volume_btc: '150', price_change_percentage_24h: { usd: 1 } } } },
+              { item: { id: 'solana', data: { market_cap_btc: 100, total_volume_btc: 6.8, price_change_percentage_24h: { usd: -3.3 } } } },
+              { item: { id: 'bad', data: { market_cap_btc: '90', total_volume_btc: null, price_change_percentage_24h: { usd: 0 } } } },
             ],
-          });
-        case withDemoKey(TRENDING_MARKETS_URL):
-          return jsonResponse([
-            {
-              id: 'bitcoin',
-              symbol: 'btc',
-              market_cap: 100,
-              total_volume: 6.8,
-              price_change_percentage_24h: 3.3,
-            },
-            {
-              id: 'solana',
-              symbol: 'sol',
-              market_cap: 100,
-              total_volume: 6.8,
-              price_change_percentage_24h: -3.3,
-            },
-          ]);
+          };
         default:
           throw new Error(`Unexpected URL: ${String(url)}`);
       }
     });
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
+    const source = new CoinGeckoMarketActivitySource(query);
 
-    await expect(source.getLatest()).resolves.toEqual({
+    const { signal } = new AbortController();
+    await expect(source.getLatest(signal)).resolves.toEqual({
       score: 56,
       volumeActivityScore: 38,
       volatilityActivityScore: 76,
@@ -84,14 +66,14 @@ describe('CoinGeckoMarketActivitySource', () => {
       updatedAt: new Date('2026-05-27T10:39:11.000Z'),
       provider: 'coingecko',
     });
-    expect(fetchFn).toHaveBeenCalledTimes(4);
-    for (const url of [GLOBAL_MARKET_URL, TOP_MARKETS_URL, TRENDING_URL, TRENDING_MARKETS_URL]) {
-      expect(fetchFn).toHaveBeenCalledWith(withDemoKey(url));
+    expect(query).toHaveBeenCalledTimes(3);
+    for (const url of [GLOBAL_MARKET_URL, TOP_MARKETS_URL, TRENDING_URL]) {
+      expect(query).toHaveBeenCalledWith(url, signal);
     }
   });
 
   it('excludes stablecoins from volatility calculations', async () => {
-    const fetchFn = buildFetchFn({
+    const query = buildQuery({
       global: {
         data: {
           total_market_cap: { usd: 1000 },
@@ -116,28 +98,27 @@ describe('CoinGeckoMarketActivitySource', () => {
         },
       ],
       trending: { coins: [] },
-      trendingMarkets: [],
     });
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
+    const source = new CoinGeckoMarketActivitySource(query);
 
     const activity = await source.getLatest();
 
     expect(activity.volatilityActivityScore).toBe(6);
   });
 
-  it('keeps the market activity score when trending market details fail', async () => {
-    const fetchFn = vi.fn(async (url: string | URL | Request) => {
-      switch (String(url)) {
-        case withDemoKey(GLOBAL_MARKET_URL):
-          return jsonResponse({
+  it.each(['missing', 'offline'])('normalizes the remaining weights when trending is %s', async (scenario) => {
+    const query = vi.fn().mockImplementation(async (url: string) => {
+      switch (url) {
+        case GLOBAL_MARKET_URL:
+          return {
             data: {
               total_market_cap: { usd: 1000 },
               total_volume: { usd: 50 },
               updated_at: 1779878351,
             },
-          });
-        case withDemoKey(TOP_MARKETS_URL):
-          return jsonResponse([
+          };
+        case TOP_MARKETS_URL:
+          return [
             {
               id: 'bitcoin',
               symbol: 'btc',
@@ -152,44 +133,36 @@ describe('CoinGeckoMarketActivitySource', () => {
               total_volume: 20,
               price_change_percentage_24h: -4,
             },
-          ]);
-        case withDemoKey(TRENDING_URL):
-          return jsonResponse({
+          ];
+        case TRENDING_URL:
+          if (scenario === 'offline') throw new TypeError('Offline');
+          return {
             coins: [{ item: { id: 'bitcoin' } }, { item: { id: 'solana' } }],
-          });
-        case withDemoKey(TRENDING_MARKETS_URL):
-          throw new TypeError('Load failed');
+          };
         default:
           throw new Error(`Unexpected URL: ${String(url)}`);
       }
     });
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
+    const source = new CoinGeckoMarketActivitySource(query);
 
     await expect(source.getLatest()).resolves.toEqual({
-      score: 44,
+      score: 55,
       volumeActivityScore: 38,
       volatilityActivityScore: 76,
-      trendingActivityScore: 0,
+      trendingActivityScore: undefined,
       updatedAt: new Date('2026-05-27T10:39:11.000Z'),
       provider: 'coingecko',
     });
-  });
-
-  it('reports rate-limit failures as stable messages', async () => {
-    const fetchFn = vi.fn(async () => new Response('nope', { status: 429 }));
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
-
-    await expect(source.getLatest()).rejects.toThrow('CoinGecko market activity rate limit reached');
+    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it('rejects responses without a valid total market cap', async () => {
-    const fetchFn = buildFetchFn({
+    const query = buildQuery({
       global: { data: { total_volume: { usd: 50 }, updated_at: 1779878351 } },
       topMarkets: [],
       trending: { coins: [] },
-      trendingMarkets: [],
     });
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
+    const source = new CoinGeckoMarketActivitySource(query);
 
     await expect(source.getLatest()).rejects.toThrow(
       'CoinGecko market activity response did not include a valid total market cap',
@@ -197,35 +170,21 @@ describe('CoinGeckoMarketActivitySource', () => {
   });
 });
 
-function buildFetchFn(fixtures: {
+function buildQuery(fixtures: {
   global: unknown;
   topMarkets: unknown;
   trending: unknown;
-  trendingMarkets: unknown;
 }) {
-  return vi.fn(async (url: string | URL | Request) => {
-    switch (String(url)) {
-      case withDemoKey(GLOBAL_MARKET_URL):
-        return jsonResponse(fixtures.global);
-      case withDemoKey(TOP_MARKETS_URL):
-        return jsonResponse(fixtures.topMarkets);
-      case withDemoKey(TRENDING_URL):
-        return jsonResponse(fixtures.trending);
+  return vi.fn().mockImplementation(async (url: string) => {
+    switch (url) {
+      case GLOBAL_MARKET_URL:
+        return fixtures.global;
+      case TOP_MARKETS_URL:
+        return fixtures.topMarkets;
+      case TRENDING_URL:
+        return fixtures.trending;
       default:
-        return jsonResponse(fixtures.trendingMarkets);
+        throw new Error('Unexpected market request');
     }
   });
-}
-
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-function withDemoKey(url: string): string {
-  const authenticatedUrl = new URL(url);
-  authenticatedUrl.searchParams.set('x_cg_demo_api_key', API_KEY);
-  return authenticatedUrl.toString();
 }

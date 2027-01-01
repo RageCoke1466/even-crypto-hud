@@ -17,7 +17,7 @@ const frame: MarketFrame = {
   score: 73,
   timestamp: '14:32',
 };
-const prompt: MarketFrame = { status: 'missing-key', quotes: [], page: 0, pages: 1 };
+const prompt: MarketFrame = { status: 'invalid-key', quotes: [], page: 0, pages: 1 };
 
 function setup(withImages = true) {
   vi.useFakeTimers();
@@ -294,7 +294,7 @@ describe('G2 market display', () => {
   it('clears all old regions and stops animation when switching to a prompt', async () => {
     const { display, bridge, draw } = setup();
     await display.show(frame);
-    for (const status of ['missing-key', 'empty', 'error'] as const) {
+    for (const status of ['invalid-key', 'empty', 'error', 'loading'] as const) {
       draw.mockClear();
       await display.show({ ...prompt, status });
       await vi.advanceTimersByTimeAsync(1000);
@@ -314,7 +314,7 @@ describe('G2 market display', () => {
     bridge.updateImageRawData.mockResolvedValueOnce(ImageRawDataUpdateResult.sendFailed);
     await display.show(prompt);
     expect(bridge.textContainerUpgrade).toHaveBeenCalledWith(expect.objectContaining({
-      content: expect.stringContaining('API key needed'),
+      content: expect.stringContaining('Check API key'),
     }));
     await vi.advanceTimersByTimeAsync(1200);
     expect(draw).toHaveBeenCalledWith('primary', prompt, expect.any(Number));

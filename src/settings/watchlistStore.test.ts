@@ -85,7 +85,7 @@ describe('createWatchlistStore', () => {
     expect(store.load()).toEqual([{ id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' }]);
   });
 
-  it('loads an empty watchlist when no watchlist has been saved', () => {
+  it('starts with the four default coins only when there is no saved watchlist', () => {
     const storage = new Map<string, string>();
     const store = createWatchlistStore({
       getItem: (key) => storage.get(key) ?? null,
@@ -93,7 +93,7 @@ describe('createWatchlistStore', () => {
       removeItem: (key) => storage.delete(key),
     });
 
-    expect(store.load()).toEqual([]);
+    expect(store.load()).toEqual(DEFAULT_WATCHLIST);
   });
 
   it('persists an intentionally empty watchlist', () => {
