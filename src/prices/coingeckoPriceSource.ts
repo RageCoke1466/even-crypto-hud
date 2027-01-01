@@ -1,5 +1,5 @@
 import type { WatchlistCoin } from '../settings/watchlistStore';
-import { buildCoinGeckoDemoUrl } from '../coingecko/auth';
+import { buildCoinGeckoUrl, InvalidKeyError } from '../coingecko/auth';
 import type { CryptoPriceSnapshot, CryptoWatchlistSnapshot, PriceProvider } from './types';
 
 const SIMPLE_PRICE_URL = 'https://api.coingecko.com/api/v3/simple/price';
@@ -7,7 +7,7 @@ const SIMPLE_PRICE_URL = 'https://api.coingecko.com/api/v3/simple/price';
 type FetchFn = typeof fetch;
 
 interface CoinGeckoPriceSourceOptions {
-  apiKey: string;
+  apiKey?: string | null;
   fetchFn?: FetchFn;
   now?: () => Date;
 }
@@ -15,12 +15,12 @@ interface CoinGeckoPriceSourceOptions {
 type CoinGeckoSimplePriceResponse = Record<string, { usd?: number; usd_24h_change?: number | null } | undefined>;
 
 export class CoinGeckoPriceSource implements PriceProvider {
-  private readonly apiKey: string;
+  private readonly apiKey?: string | null;
   private readonly fetchFn: FetchFn;
   private readonly now: () => Date;
 
   constructor(options: CoinGeckoPriceSourceOptions) {
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey?.trim();
     this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
     this.now = options.now ?? (() => new Date());
   }
@@ -35,10 +35,10 @@ export class CoinGeckoPriceSource implements PriceProvider {
       include_24hr_change: 'true',
     });
 
-    const response = await this.fetchFn(buildCoinGeckoDemoUrl(`${SIMPLE_PRICE_URL}?${params.toString()}`, this.apiKey));
+    const response = await this.fetchFn(buildCoinGeckoUrl(`${SIMPLE_PRICE_URL}?${params.toString()}`, this.apiKey));
 
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('CoinGecko API key is invalid');
+    if (this.apiKey && (response.status === 401 || response.status === 403)) {
+      throw new InvalidKeyError();
     }
 
     if (response.status === 429) {

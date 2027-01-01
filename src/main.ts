@@ -1,12 +1,13 @@
 import './styles.css';
 import { mountPhone } from './phone/Phone';
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
-import { buildMarketView, PRICE_REFRESH_MINUTES } from './app';
+import { buildMarketView, PRICE_REFRESH_MINUTES, type PriceFailure } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
 import { createDisplay } from './even/marketPage';
-import { CoinGeckoMarketActivitySource } from './market/coinGeckoMarketActivitySource';
-import { CoinGeckoCoinCatalogSource } from './prices/coinCatalogSource';
-import { CoinGeckoPriceSource } from './prices/coingeckoPriceSource';
+import { createFeed } from './coingecko/feed';
+import { InvalidKeyError } from './coingecko/auth';
+import { RateLimitError } from './coingecko/requests';
+import { createQuoteCache, QUOTE_MAX_AGE_MS } from './prices/quoteCache';
 import type { CryptoWatchlistSnapshot } from './prices/types';
 import {
   clearApiKeyFromBridgeStorage,
@@ -41,11 +42,19 @@ const keyStore = createBrowserApiKeyStore();
 const watchlistStore = createBrowserWatchlistStore();
 const coinCatalogStore = createBrowserCoinCatalogStore();
 const renderPhone = mountPhone(root);
+const quoteCache = createQuoteCache(window.localStorage);
+let feed: ReturnType<typeof createFeed> | undefined;
+let catalogLoading = false;
+let catalogNotice = '';
+let pricePending = false;
+let expiryTimer: number | undefined;
+let timer: number | undefined;
+let startupTimer: number | undefined;
 let watchlist = watchlistStore.load();
 let catalog = coinCatalogStore.loadAny() ?? DEFAULT_WATCHLIST;
 let page = 0;
 let snapshot: CryptoWatchlistSnapshot | null = null;
-let priceError = '';
+let failure: PriceFailure | undefined;
 let notice = '';
 let displayNotice = '';
 let requestVersion = 0;
@@ -63,14 +72,16 @@ let pageClosed = false;
 let glassesPageShuttingDown = false;
 
 function render() {
-  const hasKey = !!keyStore.load();
-  const { frame, message } = buildMarketView({ watchlist, page, hasKey, snapshot, priceError });
+  const { frame, message } = buildMarketView({ watchlist, page, snapshot, failure });
   renderPhone({
     watchlist,
     catalog,
     frame,
+    hasKey: !!keyStore.load(),
+    onSearch: loadCatalog,
+    catalogLoading,
     message,
-    notice: [notice, displayNotice].filter(Boolean).join(' '),
+    notice: [notice, catalogNotice, displayNotice].filter(Boolean).join(' '),
     onChange: changeWatchlist,
     onKey: changeKey,
     onPage: showPage,
@@ -104,12 +115,23 @@ function persistKey(bridge: Bridge, key: string | null) {
   writeStorage(() => (key ? saveApiKeyToBridgeStorage(bridge, key) : clearApiKeyFromBridgeStorage(bridge)));
 }
 
+function resetFeed() {
+  feed?.dispose();
+  feed = undefined;
+  catalogLoading = false;
+  catalogNotice = '';
+}
+
+function currentFeed() {
+  return feed ??= createFeed(keyStore.load());
+}
+
 function changeKey(key: string) {
   keyVersion++;
   if (key) keyStore.save(key);
   else keyStore.clear();
   if (evenBridge) persistKey(evenBridge, key);
-  void loadCatalog();
+  resetFeed();
   void refreshPrice(true);
 }
 
@@ -168,7 +190,7 @@ async function restoreKey(bridge: Bridge): Promise<boolean> {
     const local = keyStore.load();
     if (remote && remote !== local) {
       keyStore.save(remote);
-      void loadCatalog();
+      resetFeed();
       return true;
     }
     if (local && !remote) persistKey(bridge, local);
@@ -183,7 +205,7 @@ async function restoreSettings(manual = false) {
   const bridge = evenBridge;
   if (!bridge) {
     notice = 'Open in the Even app to sync your watchlist.';
-    if (priceError) await refreshPrice(true);
+    if (failure) await refreshPrice();
     else render();
     return;
   }
@@ -199,56 +221,108 @@ async function restoreSettings(manual = false) {
     restoring = false;
   }
   if (pageClosed) return;
-  if (changed || (manual && priceError)) await refreshPrice(true);
+  window.clearTimeout(startupTimer);
+  if (changed || !requestVersion || (manual && failure)) await refreshPrice(changed);
   else await publish();
 }
 
 async function loadCatalog() {
-  const apiKey = keyStore.load();
-  const cached = coinCatalogStore.loadFresh(new Date());
-  if (!apiKey || cached) return;
-  const version = keyVersion;
+  if (catalogLoading || coinCatalogStore.loadFresh(new Date())) return;
+  const source = currentFeed();
+  catalogLoading = true;
+  catalogNotice = '';
+  render();
   try {
-    const fetched = await new CoinGeckoCoinCatalogSource({ apiKey }).getCoins();
-    if (version !== keyVersion || apiKey !== keyStore.load()) return;
+    const fetched = await source.catalog.getCoins();
+    if (source !== feed || pageClosed) return;
     catalog = fetched;
     coinCatalogStore.save(fetched, new Date());
   } catch {
-    if (version !== keyVersion || apiKey !== keyStore.load()) return;
-    notice = 'Using the locally available coin list.';
+    if (source !== feed || pageClosed) return;
+    catalogNotice = 'Using the locally available coin list. Reopen search to retry.';
+  } finally {
+    if (source === feed && !pageClosed) {
+      catalogLoading = false;
+      render();
+    }
   }
-  render();
+}
+
+function priceFailure(error: unknown): PriceFailure {
+  if (error instanceof RateLimitError) {
+    return { kind: 'rate-limited', message: 'CoinGecko rate limit reached. Retrying automatically.' };
+  }
+  if (error instanceof InvalidKeyError) {
+    return { kind: 'invalid-key', message: 'Open Settings to replace your Demo key or clear it for public access.' };
+  }
+  return { kind: 'error', message: error instanceof Error ? error.message : 'Price update failed.' };
 }
 
 async function refreshPrice(reset = false) {
+  if (pageClosed || (pricePending && !reset)) return;
   const version = ++requestVersion;
-  const apiKey = keyStore.load();
-  priceError = '';
-  if (reset || !apiKey || !watchlist.length) snapshot = null;
-  const frame = render();
-  if (!apiKey || !watchlist.length) {
-    await display?.show(frame);
+  window.clearTimeout(timer);
+  if (reset) window.clearTimeout(expiryTimer);
+  if (!watchlist.length) {
+    pricePending = false;
+    failure = undefined;
+    snapshot = null;
+    quoteCache.clear();
+    await publish();
     return;
   }
-  // Keep existing quotes during background refreshes. Never wait on G2 to start a fetch.
-  if (!snapshot) void display?.show(frame);
-  try {
-    const [prices, marketActivity] = await Promise.all([
-      new CoinGeckoPriceSource({ apiKey }).getPrices(watchlist),
-      new CoinGeckoMarketActivitySource({ apiKey }).getLatest().catch(() => undefined),
-    ]);
-    if (version !== requestVersion) return;
-    snapshot = { ...prices, marketActivity };
-  } catch (error) {
-    if (version !== requestVersion) return;
+  if (reset) {
     snapshot = null;
-    priceError = error instanceof Error ? error.message : 'Price update failed';
+    failure = undefined;
   }
+  pricePending = true;
+  if (!snapshot) void publish();
+  const source = currentFeed();
+  let delay = REFRESH_INTERVAL_MS;
+  try {
+    const prices = await source.prices.getPrices(watchlist);
+    if (pageClosed || version !== requestVersion) return;
+    failure = undefined;
+    quoteCache.save(prices);
+    snapshot = { ...prices, marketActivity: source.currentWave() };
+  } catch (error) {
+    if (pageClosed || version !== requestVersion) return;
+    failure = priceFailure(error);
+    snapshot = error instanceof InvalidKeyError ? null : quoteCache.load(watchlist, Date.now());
+    if (error instanceof RateLimitError) delay = Math.max(1_000, error.retryAt - Date.now());
+  }
+  pricePending = false;
+  window.clearTimeout(expiryTimer);
+  if (failure && snapshot) {
+    // Retry-After may outlast the cached quote. Expiry never triggers an early request.
+    expiryTimer = window.setTimeout(() => {
+      snapshot = null;
+      quoteCache.clear();
+      void publish();
+    }, snapshot.updatedAt.getTime() + QUOTE_MAX_AGE_MS - Date.now());
+  }
+  if (failure?.kind !== 'invalid-key') {
+    timer = window.setTimeout(() => void refreshPrice(), Math.min(delay, 2_147_483_647));
+  }
+  // Publish prices immediately. Wave data is independent of this watchlist.
+  void publish();
+  if (failure || !snapshot || snapshot.marketActivity) return;
+  const marketActivity = await source.fetchWave();
+  if (!marketActivity || pageClosed || version !== requestVersion) return;
+  snapshot = { ...snapshot, marketActivity };
   await publish();
 }
 
 async function connect() {
-  if (!hasEvenHostBridge(window)) return;
+  if (!hasEvenHostBridge(window)) {
+    await refreshPrice();
+    return;
+  }
+  // Let Even restore an existing list and key before making the first public request.
+  // A slow or unavailable bridge must not stall the phone.
+  startupTimer = window.setTimeout(() => {
+    if (!requestVersion) void refreshPrice();
+  }, 1500);
   pendingEdits = [];
   try {
     const bridge = await connectEvenBridge();
@@ -263,7 +337,9 @@ async function connect() {
     await restoreSettings();
   } catch {
     notice = 'Could not connect to G2.';
-    render();
+    window.clearTimeout(startupTimer);
+    if (!requestVersion) await refreshPrice();
+    else render();
   }
 }
 
@@ -341,16 +417,15 @@ async function shutDownGlassesPage(): Promise<void> {
   }
 }
 
+render();
 void connect();
-void loadCatalog();
-void refreshPrice();
-const timer = window.setInterval(() => {
-  if (keyStore.load()) void refreshPrice();
-}, REFRESH_INTERVAL_MS);
 window.addEventListener('pagehide', (event) => {
   if (!event.persisted) {
     pageClosed = true;
-    window.clearInterval(timer);
+    window.clearTimeout(timer);
+    window.clearTimeout(expiryTimer);
+    window.clearTimeout(startupTimer);
+    resetFeed();
     display?.dispose();
     unsubscribeEvenHubEvents?.();
   }

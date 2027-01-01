@@ -7,10 +7,11 @@ const target = { containerID: 1, containerName: 'fallback' };
 export function fallbackText(frame: MarketFrame): string {
   const prompt = prompts[frame.status];
   if (prompt) {
-    const title = frame.status === 'missing-key' ? 'CoinGecko ' + prompt.title : prompt.title;
-    return [title, 'On your phone', prompt.action, prompt.detail].join('\n');
+    const title = frame.status === 'invalid-key' ? 'CoinGecko ' + prompt.title : prompt.title;
+    return [title, prompt.context ?? 'On your phone', prompt.action, prompt.detail].join('\n');
   }
-  const heading = frame.status === 'loading' ? 'LOADING' : frame.timestamp ?? '--:--';
+  const time = frame.timestamp ?? '--:--';
+  const heading = frame.status === 'loading' ? 'LOADING' : frame.status === 'stale' ? 'CACHED ' + time : time;
   const rows = frame.quotes.map(({ symbol, price, change }) => {
     const quote = symbol.slice(0, 8) + '  ' + price;
     return change === '—' ? quote : quote + '  ' + change;

@@ -104,7 +104,7 @@ export function createWatchlistStore(storage: StorageLike, key = DEFAULT_KEY) {
   return {
     load(): WatchlistCoin[] {
       const value = storage.getItem(key);
-      return parseStoredWatchlist(value);
+      return value === null ? normalizeWatchlist(DEFAULT_WATCHLIST) : parseStoredWatchlist(value);
     },
     save(watchlist: WatchlistCoin[]): void {
       storage.setItem(key, JSON.stringify(normalizeWatchlist(watchlist)));

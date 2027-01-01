@@ -4,9 +4,15 @@ import { getWatchlistPage, getWatchlistPageCount } from './settings/watchlistPag
 import type { WatchlistCoin } from './settings/watchlistStore';
 
 export const PRICE_REFRESH_MINUTES = 5;
+export const WAVE_REFRESH_MINUTES = 15;
+
+export interface PriceFailure {
+  kind: 'error' | 'rate-limited' | 'invalid-key';
+  message: string;
+}
 
 export interface MarketFrame {
-  status: 'missing-key' | 'empty' | 'loading' | 'error' | 'ready';
+  status: PriceFailure['kind'] | 'empty' | 'loading' | 'ready' | 'stale';
   quotes: Quote[];
   page: number;
   pages: number;
@@ -17,22 +23,15 @@ export interface MarketFrame {
 interface MarketInput {
   watchlist: WatchlistCoin[];
   page: number;
-  hasKey: boolean;
   snapshot: CryptoWatchlistSnapshot | null;
-  priceError: string;
+  failure?: PriceFailure;
 }
 
-export function buildMarketView({ watchlist, page, hasKey, snapshot, priceError }: MarketInput): {
+export function buildMarketView({ watchlist, page, snapshot, failure }: MarketInput): {
   frame: MarketFrame;
   message: string;
 } {
   const pages = getWatchlistPageCount(watchlist);
-  if (!hasKey) {
-    return {
-      frame: { status: 'missing-key', quotes: [], page, pages },
-      message: 'Open Settings to add your CoinGecko Demo API key.',
-    };
-  }
   if (!watchlist.length) {
     return {
       frame: { status: 'empty', quotes: [], page, pages },
@@ -42,9 +41,16 @@ export function buildMarketView({ watchlist, page, hasKey, snapshot, priceError 
 
   const coins = getWatchlistPage(watchlist, page);
   const symbols = coins.map(coin => coin.symbol).join(', ');
-  const quotes = presentQuotes(coins, priceError ? [] : snapshot?.assets ?? []);
-  if (priceError) {
-    return { frame: { status: 'error', quotes, page, pages }, message: priceError };
+  const quotes = presentQuotes(coins, snapshot?.assets ?? []);
+  if (failure) {
+    if (snapshot && quotes.some(q => q.price !== '—')) {
+      const timestamp = formatLocalTime(snapshot.updatedAt);
+      return {
+        frame: { status: 'stale', quotes, page, pages, timestamp },
+        message: failure.message + ' Showing cached prices from ' + timestamp + '.',
+      };
+    }
+    return { frame: { status: failure.kind, quotes, page, pages }, message: failure.message };
   }
   if (!snapshot) {
     return {

@@ -14,6 +14,9 @@ interface PhoneProps {
   watchlist: WatchlistCoin[];
   catalog: CoinCatalogEntry[];
   frame: MarketFrame;
+  hasKey: boolean;
+  catalogLoading: boolean;
+  onSearch: () => void;
   message: string;
   notice: string;
   onKey: (key: string) => void;
@@ -35,7 +38,7 @@ function Pin({coin, onClick}: {coin: WatchlistCoin; onClick: () => void}) {
 
 const marks: Record<string, string> = { bitcoin: '₿', ethereum: 'Ξ', solana: '≋', dogecoin: 'Ð' };
 
-function Watchlist({watchlist, frame: {page}, catalog, onChange, onPage}: PhoneProps) {
+function Watchlist({watchlist, frame: {page}, catalog, catalogLoading, onSearch, onChange, onPage}: PhoneProps) {
   const [editing, setEditing] = useState(false);
   const [search, setSearch] = useState('');
   const primary = getPrimaryCoin(watchlist);
@@ -83,10 +86,10 @@ function Watchlist({watchlist, frame: {page}, catalog, onChange, onPage}: PhoneP
         <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>
       </svg>
       <input id="coin-search" type="search" autoComplete="off" placeholder="Add coin by symbol, name or ID"
-        aria-label="Add coin" value={search} onChange={e => setSearch(e.target.value)} />
+        aria-label="Add coin" onFocus={onSearch} value={search} onChange={e => setSearch(e.target.value)} />
     </label>
     {search.trim() && <ul className="results">
-      {results.length === 0 && <li>No additional matches</li>}
+      {results.length === 0 && <li>{catalogLoading ? 'Loading coins…' : 'No additional matches'}</li>}
       {results.map(coin => <li key={coin.id}>
         <span><b>{coin.symbol}</b> {coin.name} · {coin.id}</span>
         <button data-action="add-coin" data-coin-id={coin.id} onClick={() => {
@@ -99,9 +102,8 @@ function Watchlist({watchlist, frame: {page}, catalog, onChange, onPage}: PhoneP
 }
 
 function Phone(props: PhoneProps) {
-  const {frame} = props;
-  const hasKey = frame.status !== 'missing-key';
-  const failed = frame.status === 'error';
+  const {frame, hasKey} = props;
+  const failed = frame.status === 'error' || frame.status === 'invalid-key' || frame.status === 'rate-limited';
   const [settings, setSettings] = useState(false);
   const gear = useRef<HTMLButtonElement>(null);
   const wasInSettings = useRef(false);
@@ -126,12 +128,12 @@ function Phone(props: PhoneProps) {
         </header>
         <Preview quotes={frame.quotes} timestamp={frame.timestamp} score={frame.score}
           page={frame.page} pages={frame.pages}
-          onPage={props.onPage} hasKey={hasKey} failed={failed} onSetup={() => setSettings(true)} />
+          onPage={props.onPage} status={frame.status} />
         <Watchlist {...props} />
         <aside>
           <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
           {props.notice && <p role="status">{props.notice}</p>}
-          <div><span>Market activity by CoinGecko · {PRICE_REFRESH_MINUTES} min</span>
+          <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {PRICE_REFRESH_MINUTES} min</span>
             <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
           </div>
         </aside>

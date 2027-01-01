@@ -35,8 +35,13 @@ describe('G2 text fallback', () => {
     expect(fallbackText(loading)).toBe('LOADING   1/2\nBTC  —');
   });
 
+  it('marks cached prices as stale while keeping the time and page', () => {
+    expect(fallbackText({ ...frame, status: 'stale' })).toContain('CACHED 14:32   2/2');
+  });
+
   it.each([
-    ['missing-key', 'API key needed', 'Open Settings'],
+    ['rate-limited', 'Rate limited', 'Waiting to retry'],
+    ['invalid-key', 'Check API key', 'Open Settings'],
     ['empty', 'Watchlist empty', 'Add a coin'],
     ['error', 'Prices unavailable', 'Refresh watchlist'],
   ] as const)('replaces previous quotes with %s instructions', (status, title, action) => {

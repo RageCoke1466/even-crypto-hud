@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { MarketFrame } from '../app';
 import type { Quote } from '../formatters/quotes';
 import { waveHeight, wavePhase } from '../market/wave';
 
@@ -9,9 +10,7 @@ interface PreviewProps {
   page: number;
   pages: number;
   onPage: (page: number) => void;
-  hasKey: boolean;
-  onSetup: () => void;
-  failed: boolean;
+  status: MarketFrame['status'];
 }
 
 function MarketWave({score, paused}: { score: number; paused: boolean }) {
@@ -67,15 +66,18 @@ function Price({price}: {price: string}) {
   </strong>;
 }
 
-export function Preview({ quotes, timestamp, page, pages, onPage, score, hasKey, failed, onSetup }: PreviewProps) {
+export function Preview({ quotes, timestamp, page, pages, onPage, score, status }: PreviewProps) {
   const [paused, setPaused] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
   const [primary, ...others] = quotes;
+  const label = {
+    ready: 'WAVE —', loading: 'LOADING', stale: 'CACHED', empty: '',
+    'invalid-key': 'CHECK KEY', 'rate-limited': 'RATE LIMITED', error: 'UNAVAILABLE',
+  }[status];
   return <section aria-label="Glasses preview">
     <div className="optic" data-role="preview">
-      {!hasKey || !primary ? <div className="empty-hud">
-        <strong>{hasKey ? 'Watchlist empty' : 'API key required'}</strong>
-        {hasKey ? <span>Add a coin below</span> :
-          <button type="button" data-action="setup-key" onClick={onSetup}>Set up CoinGecko <span aria-hidden="true">→</span></button>}
+      {!primary ? <div className="empty-hud">
+        <strong>Watchlist empty</strong>
+        <span>Add a coin below</span>
       </div> : <>
         <div className={'quotes' + (others.length ? '' : ' solo')}>
           <div className="primary" data-role="primary">
@@ -91,8 +93,8 @@ export function Preview({ quotes, timestamp, page, pages, onPage, score, hasKey,
           </div>}
         </div>
         <footer>
-          {score !== undefined && !failed ? <MarketWave score={score} paused={paused} />
-            : <span>{failed ? 'UNAVAILABLE' : timestamp ? 'WAVE —' : 'LOADING'}</span>}
+          {score !== undefined ? <MarketWave score={score} paused={paused} />
+            : <span>{label}</span>}
           <time>{timestamp ?? '--:--'}</time>
           <span>{page + 1}/{pages}</span>
         </footer>
@@ -106,7 +108,7 @@ export function Preview({ quotes, timestamp, page, pages, onPage, score, hasKey,
           : <span>{page + 1}/{pages}</span>}
         <button aria-label="Next page" onClick={() => onPage((page + 1) % pages)}>›</button>
       </div>}
-      {score !== undefined && !failed && <button aria-label={paused ? 'Play Market Wave' : 'Pause Market Wave'}
+      {score !== undefined && <button aria-label={paused ? 'Play Market Wave' : 'Pause Market Wave'}
         onClick={() => setPaused(!paused)}>{paused ? '▶' : 'Ⅱ'}</button>}
     </nav>
   </section>;

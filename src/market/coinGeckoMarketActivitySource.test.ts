@@ -5,8 +5,6 @@ const GLOBAL_MARKET_URL = 'https://api.coingecko.com/api/v3/global';
 const TOP_MARKETS_URL =
   'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
 const TRENDING_URL = 'https://api.coingecko.com/api/v3/search/trending';
-const TRENDING_MARKETS_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,solana&price_change_percentage=24h';
 const API_KEY = 'cg_demo_123';
 
 describe('CoinGeckoMarketActivitySource', () => {
@@ -48,28 +46,12 @@ describe('CoinGeckoMarketActivitySource', () => {
         case withDemoKey(TRENDING_URL):
           return jsonResponse({
             coins: [
-              { item: { id: 'bitcoin' } },
-              { item: { id: 'tether' } },
-              { item: { id: 'solana' } },
+              { item: { id: 'bitcoin', data: { market_cap_btc: '100', total_volume_btc: '6.8', price_change_percentage_24h: { usd: 3.3 } } } },
+              { item: { id: 'tether', data: { market_cap_btc: '200', total_volume_btc: '150', price_change_percentage_24h: { usd: 1 } } } },
+              { item: { id: 'solana', data: { market_cap_btc: 100, total_volume_btc: 6.8, price_change_percentage_24h: { usd: -3.3 } } } },
+              { item: { id: 'bad', data: { market_cap_btc: '90', total_volume_btc: null, price_change_percentage_24h: { usd: 0 } } } },
             ],
           });
-        case withDemoKey(TRENDING_MARKETS_URL):
-          return jsonResponse([
-            {
-              id: 'bitcoin',
-              symbol: 'btc',
-              market_cap: 100,
-              total_volume: 6.8,
-              price_change_percentage_24h: 3.3,
-            },
-            {
-              id: 'solana',
-              symbol: 'sol',
-              market_cap: 100,
-              total_volume: 6.8,
-              price_change_percentage_24h: -3.3,
-            },
-          ]);
         default:
           throw new Error(`Unexpected URL: ${String(url)}`);
       }
@@ -84,8 +66,8 @@ describe('CoinGeckoMarketActivitySource', () => {
       updatedAt: new Date('2026-05-27T10:39:11.000Z'),
       provider: 'coingecko',
     });
-    expect(fetchFn).toHaveBeenCalledTimes(4);
-    for (const url of [GLOBAL_MARKET_URL, TOP_MARKETS_URL, TRENDING_URL, TRENDING_MARKETS_URL]) {
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    for (const url of [GLOBAL_MARKET_URL, TOP_MARKETS_URL, TRENDING_URL]) {
       expect(fetchFn).toHaveBeenCalledWith(withDemoKey(url));
     }
   });
@@ -116,7 +98,6 @@ describe('CoinGeckoMarketActivitySource', () => {
         },
       ],
       trending: { coins: [] },
-      trendingMarkets: [],
     });
     const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
 
@@ -125,10 +106,10 @@ describe('CoinGeckoMarketActivitySource', () => {
     expect(activity.volatilityActivityScore).toBe(6);
   });
 
-  it('keeps the market activity score when trending market details fail', async () => {
+  it.each(['missing', 'offline'])('normalizes the remaining weights when trending is %s', async (scenario) => {
     const fetchFn = vi.fn(async (url: string | URL | Request) => {
       switch (String(url)) {
-        case withDemoKey(GLOBAL_MARKET_URL):
+        case GLOBAL_MARKET_URL:
           return jsonResponse({
             data: {
               total_market_cap: { usd: 1000 },
@@ -136,7 +117,7 @@ describe('CoinGeckoMarketActivitySource', () => {
               updated_at: 1779878351,
             },
           });
-        case withDemoKey(TOP_MARKETS_URL):
+        case TOP_MARKETS_URL:
           return jsonResponse([
             {
               id: 'bitcoin',
@@ -153,26 +134,26 @@ describe('CoinGeckoMarketActivitySource', () => {
               price_change_percentage_24h: -4,
             },
           ]);
-        case withDemoKey(TRENDING_URL):
+        case TRENDING_URL:
+          if (scenario === 'offline') throw new TypeError('Offline');
           return jsonResponse({
             coins: [{ item: { id: 'bitcoin' } }, { item: { id: 'solana' } }],
           });
-        case withDemoKey(TRENDING_MARKETS_URL):
-          throw new TypeError('Load failed');
         default:
           throw new Error(`Unexpected URL: ${String(url)}`);
       }
     });
-    const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
+    const source = new CoinGeckoMarketActivitySource({ fetchFn });
 
     await expect(source.getLatest()).resolves.toEqual({
-      score: 44,
+      score: 55,
       volumeActivityScore: 38,
       volatilityActivityScore: 76,
-      trendingActivityScore: 0,
+      trendingActivityScore: undefined,
       updatedAt: new Date('2026-05-27T10:39:11.000Z'),
       provider: 'coingecko',
     });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 
   it('reports rate-limit failures as stable messages', async () => {
@@ -187,7 +168,6 @@ describe('CoinGeckoMarketActivitySource', () => {
       global: { data: { total_volume: { usd: 50 }, updated_at: 1779878351 } },
       topMarkets: [],
       trending: { coins: [] },
-      trendingMarkets: [],
     });
     const source = new CoinGeckoMarketActivitySource({ apiKey: API_KEY, fetchFn });
 
@@ -201,7 +181,6 @@ function buildFetchFn(fixtures: {
   global: unknown;
   topMarkets: unknown;
   trending: unknown;
-  trendingMarkets: unknown;
 }) {
   return vi.fn(async (url: string | URL | Request) => {
     switch (String(url)) {
@@ -212,7 +191,7 @@ function buildFetchFn(fixtures: {
       case withDemoKey(TRENDING_URL):
         return jsonResponse(fixtures.trending);
       default:
-        return jsonResponse(fixtures.trendingMarkets);
+        throw new Error('Unexpected market request');
     }
   });
 }

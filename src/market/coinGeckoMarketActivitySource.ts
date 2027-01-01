@@ -1,13 +1,10 @@
-import { buildCoinGeckoDemoUrl } from '../coingecko/auth';
+import { buildCoinGeckoUrl, InvalidKeyError } from '../coingecko/auth';
 import type { MarketActivitySnapshot } from './types';
 
 const GLOBAL_MARKET_URL = 'https://api.coingecko.com/api/v3/global';
 const TOP_MARKETS_URL =
   'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&price_change_percentage=24h';
 const TRENDING_URL = 'https://api.coingecko.com/api/v3/search/trending';
-const COIN_MARKETS_BY_IDS_URL =
-  'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids={ids}&price_change_percentage=24h';
-
 const GLOBAL_VOLUME_WEIGHT = 0.7;
 const TOP_COIN_VOLUME_WEIGHT = 0.3;
 const VOLUME_SCORE_MIN_TURNOVER_PERCENT = 2;
@@ -56,7 +53,7 @@ const STABLECOIN_SYMBOLS = new Set([
 type FetchFn = typeof fetch;
 
 interface CoinGeckoMarketActivitySourceOptions {
-  apiKey: string;
+  apiKey?: string | null;
   fetchFn?: FetchFn;
 }
 
@@ -85,6 +82,12 @@ interface CoinGeckoTrendingResponse {
   coins?: Array<{
     item?: {
       id?: string;
+      symbol?: string;
+      data?: {
+        market_cap_btc?: string | number;
+        total_volume_btc?: string | number;
+        price_change_percentage_24h?: { usd?: number };
+      };
     };
   }>;
 }
@@ -95,11 +98,11 @@ interface MarketTotals {
 }
 
 export class CoinGeckoMarketActivitySource {
-  private readonly apiKey: string;
+  private readonly apiKey?: string | null;
   private readonly fetchFn: FetchFn;
 
   constructor(options: CoinGeckoMarketActivitySourceOptions) {
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey?.trim();
     this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   }
 
@@ -107,19 +110,19 @@ export class CoinGeckoMarketActivitySource {
     const [globalMarket, topMarkets, trending] = await Promise.all([
       this.fetchJson<CoinGeckoGlobalMarketResponse>(GLOBAL_MARKET_URL),
       this.fetchJson<CoinGeckoMarketCoin[]>(TOP_MARKETS_URL),
-      this.fetchJson<CoinGeckoTrendingResponse>(TRENDING_URL),
+      this.fetchJson<CoinGeckoTrendingResponse>(TRENDING_URL).catch(() => undefined),
     ]);
 
     const totals = parseGlobalMarketTotals(globalMarket);
     const updatedAt = parseGlobalMarketUpdatedAt(globalMarket);
     const topNonStableMarkets = parseMarketCoins(topMarkets).filter((coin) => !isStablecoin(coin));
-    const trendingMarkets = await this.fetchTrendingMarkets(trending);
     const volumeActivityScore = calculateVolumeActivityScore(totals, topNonStableMarkets);
     const volatilityActivityScore = calculateVolatilityActivityScore(topNonStableMarkets);
-    const trendingActivityScore = calculateTrendingActivityScore(trendingMarkets);
+    const trendingActivityScore = calculateTrendingActivityScore(trending);
+    const base = volumeActivityScore * 0.45 + volatilityActivityScore * 0.35;
 
     return {
-      score: Math.round(volumeActivityScore * 0.45 + volatilityActivityScore * 0.35 + trendingActivityScore * 0.2),
+      score: Math.round(trendingActivityScore === undefined ? base / 0.8 : base + trendingActivityScore * 0.2),
       volumeActivityScore,
       volatilityActivityScore,
       trendingActivityScore,
@@ -128,33 +131,11 @@ export class CoinGeckoMarketActivitySource {
     };
   }
 
-  private async fetchTrendingMarkets(trending: CoinGeckoTrendingResponse): Promise<CoinGeckoMarketCoin[]> {
-    const ids = unique(
-      (trending.coins ?? [])
-        .map((coin) => coin.item?.id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0)
-        .filter((id) => !isStablecoin({ id })),
-    );
-
-    if (ids.length === 0) {
-      return [];
-    }
-
-    const encodedIds = ids.map((id) => encodeURIComponent(id)).join(',');
-    const url = COIN_MARKETS_BY_IDS_URL.replace('{ids}', encodedIds);
-
-    try {
-      return parseMarketCoins(await this.fetchJson<CoinGeckoMarketCoin[]>(url)).filter((coin) => !isStablecoin(coin));
-    } catch {
-      return [];
-    }
-  }
-
   private async fetchJson<T>(url: string): Promise<T> {
-    const response = await this.fetchFn(buildCoinGeckoDemoUrl(url, this.apiKey));
+    const response = await this.fetchFn(buildCoinGeckoUrl(url, this.apiKey));
 
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('CoinGecko API key is invalid');
+    if (this.apiKey && (response.status === 401 || response.status === 403)) {
+      throw new InvalidKeyError();
     }
 
     if (response.status === 429) {
@@ -252,24 +233,25 @@ function calculateVolatilityActivityScore(markets: CoinGeckoMarketCoin[]): numbe
   return Math.round(volatilityToScore(totals.weightedAbsChange / totals.marketCapUsd));
 }
 
-function calculateTrendingActivityScore(markets: CoinGeckoMarketCoin[]): number {
-  const scores = markets.flatMap((coin) => {
-    const change = getPriceChangePercentage24h(coin);
+function numeric(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
 
-    if (!isPositiveNumber(coin.market_cap) || !isNonNegativeNumber(coin.total_volume) || typeof change !== 'number') {
-      return [];
-    }
-
-    const turnoverScore = turnoverToScore(coin.total_volume, coin.market_cap);
-    const volatilityScore = volatilityToScore(Math.abs(change));
-
-    return [(turnoverScore + volatilityScore) / 2];
-  });
-
-  if (scores.length === 0) {
-    return 0;
+function calculateTrendingActivityScore(response?: CoinGeckoTrendingResponse): number | undefined {
+  if (!Array.isArray(response?.coins)) return undefined;
+  const scores: number[] = [];
+  for (const entry of response.coins) {
+    const item = entry?.item;
+    if (!item?.data || isStablecoin(item)) continue;
+    // Turnover is a ratio. Using BTC for both values avoids a second market lookup.
+    const cap = numeric(item.data.market_cap_btc);
+    const volume = numeric(item.data.total_volume_btc);
+    const change = item.data.price_change_percentage_24h?.usd;
+    if (!isPositiveNumber(cap) || !isNonNegativeNumber(volume) || typeof change !== 'number' || !Number.isFinite(change)) continue;
+    scores.push((turnoverToScore(volume, cap) + volatilityToScore(Math.abs(change))) / 2);
   }
-
+  if (!scores.length) return undefined;
   return Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length);
 }
 
@@ -315,8 +297,4 @@ function scoreLinear(value: number, minimum: number, maximum: number): number {
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
-}
-
-function unique(values: string[]): string[] {
-  return Array.from(new Set(values));
 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WatchlistCoin } from './settings/watchlistStore';
 
 const bridgeState = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const bridgeState = vi.hoisted(() => ({
 }));
 
 const priceState = vi.hoisted(() => ({
-  requestedApiKeys: [] as string[],
+  requestedApiKeys: [] as (string | null)[],
   requestedCoinIds: [] as string[][],
   nextError: null as Error | null,
   holdNextRequest: false,
@@ -54,9 +54,9 @@ vi.mock('./prices/coinCatalogSource', () => ({
 
 vi.mock('./prices/coingeckoPriceSource', () => ({
   CoinGeckoPriceSource: class {
-    private readonly apiKey: string;
+    private readonly apiKey: string | null;
 
-    constructor(options: { apiKey: string }) {
+    constructor(options: { apiKey: string | null }) {
       this.apiKey = options.apiKey;
       priceState.requestedApiKeys.push(options.apiKey);
     }
@@ -83,10 +83,10 @@ vi.mock('./prices/coingeckoPriceSource', () => ({
           coin,
           quoteSymbol: 'USD',
           price: [62914, 1676, 66, 1.16][index] ?? 1,
-          updatedAt: new Date('2026-06-07T22:58:00.000Z'),
+          updatedAt: new Date(),
           provider: 'coingecko',
         })),
-        updatedAt: new Date('2026-06-07T22:58:00.000Z'),
+        updatedAt: new Date(),
         provider: 'coingecko',
       };
     }
@@ -109,7 +109,7 @@ vi.mock('./market/coinGeckoMarketActivitySource', () => ({
         volumeActivityScore: 40,
         volatilityActivityScore: 60,
         trendingActivityScore: 50,
-        updatedAt: new Date('2026-06-07T22:58:00.000Z'),
+        updatedAt: new Date(),
         provider: 'coingecko',
       };
     }
@@ -162,7 +162,11 @@ describe('phone UI shell', () => {
     document.body.innerHTML = '<div id="app"></div>';
   });
 
-  it('shows the app logo, a settings gear and a setup shortcut instead of an inline key form', async () => {
+  afterEach(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+  });
+
+  it('opens the four default coins without setup or a key', async () => {
     await import('./main');
     await flushAsyncWork();
     expect(document.querySelector('h1')?.textContent).toBe('Crypto HUD');
@@ -172,9 +176,11 @@ describe('phone UI shell', () => {
     expect(document.querySelector('header [aria-label="Settings"] svg')).toBeTruthy();
     expect(document.querySelector('header')?.textContent).not.toContain('CoinGecko');
     expect(document.querySelector('#coingecko-key')).toBeNull();
-    expect(document.querySelector('[data-action="setup-key"]')).toBeTruthy();
-    expect(document.querySelectorAll('[data-role="watchlist-chip"]')).toHaveLength(0);
-    expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
+    expect(document.querySelector('[data-action="setup-key"]')).toBeNull();
+    expect(document.querySelectorAll('[data-role="watchlist-chip"]')).toHaveLength(4);
+    expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('$62,914.00');
+    expect(priceState.requestedCoinIds).toEqual([['bitcoin', 'ethereum', 'solana', 'ripple']]);
+    expect(priceState.requestedApiKeys).toEqual([null]);
   });
 
   it('opens a separate settings screen and discards unsaved changes on return', async () => {
@@ -185,7 +191,8 @@ describe('phone UI shell', () => {
     const settings = document.querySelector('[aria-labelledby="settings-title"]');
     expect(settings?.querySelector('h1')?.textContent).toBe('Settings');
     expect(settings?.textContent).toContain('CoinGecko Demo');
-    expect(settings?.textContent).toContain('5 min');
+    expect(settings?.textContent).toContain('Prices5 min');
+    expect(settings?.textContent).toContain('Market Wave15 min');
     expect(settings?.textContent).toContain('Saved');
     expect(document.body.innerHTML).not.toContain('saved-secret');
     const input = document.querySelector<HTMLInputElement>('#coingecko-key')!;
@@ -202,7 +209,9 @@ describe('phone UI shell', () => {
   it('guides a new user to a Demo key and hides the guide after saving', async () => {
     await import('./main');
     await flushAsyncWork();
-    await click('[data-action="setup-key"]');
+    await click('[aria-label="Settings"]');
+    expect(document.querySelector('.key-label')?.textContent).toContain('Optional');
+    expect(document.querySelector('.settings dl')?.textContent).toContain('Public');
     const guide = document.querySelector<HTMLDetailsElement>('.key-form details');
     expect(guide?.open).toBe(false);
     await click('.key-form summary');
@@ -297,7 +306,8 @@ describe('phone UI shell', () => {
     expect(window.localStorage.getItem('even-crypto:watchlist')).not.toContain('pinned');
   });
 
-  it('adds a search result without submitting the API key form', async () => {
+  it('keeps a deliberately empty list and fetches a newly added coin without a key', async () => {
+    window.localStorage.setItem(listSlot, '[]');
     await import('./main');
     await flushAsyncWork();
     const input = document.querySelector<HTMLInputElement>('#coin-search')!;
@@ -309,7 +319,7 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     expect(document.querySelector('.featured')?.textContent).toContain('ETH');
     expect(input.value).toBe('');
-    expect(priceState.requestedApiKeys).toEqual([]);
+    expect(priceState.requestedApiKeys).toEqual([null]);
   });
 
   it('restores a non-first pin and pages the preview without fetching again', async () => {
@@ -350,10 +360,12 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     expect(document.querySelector('[data-action="clear"]')).toBeNull();
     await click('[aria-label="Back to watchlist"]');
+    priceState.nextError = new Error('Old keyed response');
     priceState.release!();
     await flushAsyncWork();
-    expect(document.querySelector('[data-role="preview"]')?.textContent).toContain('API key');
-    expect(document.querySelector('[data-role="primary"]')).toBeNull();
+    expect(priceState.requestedApiKeys).toEqual(['test', null]);
+    expect(document.querySelector('[data-role="primary"]')?.textContent).toContain('$62,914.00');
+    expect(document.body.textContent).not.toContain('Old keyed response');
     expect(window.localStorage.getItem('even-crypto:coingecko-api-key')).toBeNull();
   });
 
@@ -395,6 +407,7 @@ describe('phone UI shell', () => {
 
   it('merges additions made before connection with the saved list and its pin', async () => {
     const connect = await delayConnection();
+    window.localStorage.setItem(listSlot, '[]');
     const saved = [{ id: 'solana', symbol: 'SOL', name: 'Solana', pinned: true }, ethereum];
     bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) =>
       key === listSlot ? JSON.stringify(saved) : 'test',
@@ -493,7 +506,7 @@ describe('phone UI shell', () => {
 
   it('restores a saved CoinGecko key from Even App bridge storage after launch', async () => {
     bridgeState.hasBridge = true;
-    bridgeState.bridge.getLocalStorage.mockResolvedValue('  cg_demo_saved  ');
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => key === keySlot ? '  cg_demo_saved  ' : '[]');
 
     await import('./main');
     await flushAsyncWork();
@@ -511,7 +524,7 @@ describe('phone UI shell', () => {
     return bridgeState.bridge.textContainerUpgrade.mock.calls.at(-1)?.[0].content.trimEnd();
   }
 
-  it('updates the text fallback from the setup prompt to loading and an error when a key is saved', async () => {
+  it('switches the fallback from public prices to a personal key, retaining quotes on a 429', async () => {
     bridgeState.hasBridge = true;
     bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => {
       if (key === 'even-crypto:watchlist') {
@@ -526,10 +539,11 @@ describe('phone UI shell', () => {
 
     const initialPage = bridgeState.bridge.createStartUpPageContainer.mock.calls.at(-1)?.[0];
     expect(initialPage.textObject).toMatchObject([{ containerName: 'fallback' }]);
-    expect(lastFallback()).toContain('API key needed');
+    expect(lastFallback()).toContain('BTC  $62,914.00');
 
     priceState.holdNextRequest = true;
-    priceState.nextError = new Error('CoinGecko rate limit reached');
+    const { RateLimitError } = await import('./coingecko/requests');
+    priceState.nextError = new RateLimitError(Date.now() + 60_000);
     await click('[aria-label="Settings"]');
     const apiKeyInput = document.querySelector<HTMLInputElement>('#coingecko-key');
     const form = document.querySelector<HTMLFormElement>('.key-form');
@@ -541,8 +555,9 @@ describe('phone UI shell', () => {
     expect(lastFallback()).toBe('LOADING   1/1\nBTC  —');
     priceState.release!();
     await flushAsyncWork();
-    expect(lastFallback()).toContain('Prices unavailable');
-    expect(document.querySelector('[data-role="message"]')?.textContent).toBe('CoinGecko rate limit reached');
+    expect(lastFallback()).toContain('CACHED');
+    expect(lastFallback()).toContain('BTC  $62,914.00');
+    expect(document.querySelector('[data-role="message"]')?.textContent).toContain('rate limit');
   });
 
   async function enableG2Images() {
@@ -564,20 +579,17 @@ describe('phone UI shell', () => {
     return { fillText, labels };
   }
 
-  it('guides setup, empty watchlist, errors and recovery on one G2 image page', async () => {
+  it('respects an empty Even list, shows errors and returns to public prices on one G2 page', async () => {
     const { fillText, labels } = await enableG2Images();
-    bridgeState.bridge.getLocalStorage.mockResolvedValue('');
-    bridgeState.bridge.setLocalStorage.mockResolvedValue(true);
+    let savedList = '[]';
+    bridgeState.bridge.getLocalStorage.mockImplementation(async (key: string) => key === listSlot ? savedList : 'test');
+    bridgeState.bridge.setLocalStorage.mockImplementation(async (key: string, value: string) => {
+      if (key === listSlot) savedList = value;
+      return true;
+    });
     try {
       await import('./main');
       await flushAsyncWork();
-      expect(labels()).toEqual(expect.arrayContaining(['API key needed', 'ON YOUR PHONE', 'Open Settings', 'Add a Demo key', 'CoinGecko']));
-      expect(priceState.requestedCoinIds).toHaveLength(0);
-
-      fillText.mockClear();
-      await click('[aria-label="Settings"]');
-      document.querySelector<HTMLInputElement>('#coingecko-key')!.value = 'test';
-      await click('.key-form button[type="submit"]');
       expect(labels()).toEqual(expect.arrayContaining(['Watchlist empty', 'Add a coin']));
       expect(priceState.requestedCoinIds).toHaveLength(0);
 
@@ -601,8 +613,8 @@ describe('phone UI shell', () => {
       fillText.mockClear();
       await click('[aria-label="Settings"]');
       await click('[data-action="clear"]');
-      expect(labels()).toContain('API key needed');
-      expect(labels()).not.toContain('BTC');
+      expect(labels()).toContain('$62,914.00');
+      expect(priceState.requestedApiKeys.at(-1)).toBeNull();
       expect(bridgeState.bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1);
       expect(bridgeState.bridge.rebuildPageContainer).not.toHaveBeenCalled();
       expect(bridgeState.bridge.textContainerUpgrade).not.toHaveBeenCalled();
@@ -853,7 +865,8 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     bridgeState.bridge.textContainerUpgrade.mockClear();
 
-    priceState.nextError = new Error('CoinGecko rate limit reached');
+    const { RateLimitError } = await import('./coingecko/requests');
+    priceState.nextError = new RateLimitError(Date.now() + 60_000);
     document.querySelector<HTMLButtonElement>('[data-action="edit"]')!.click();
     await flushAsyncWork();
     document
@@ -867,9 +880,10 @@ describe('phone UI shell', () => {
 
     expect(chips.map((chip) => chip.dataset.coinId)).toEqual(['bitcoin', 'ethereum']);
     expect(priceState.requestedCoinIds).toContainEqual(['bitcoin', 'ethereum']);
-    expect(lastFallback()).toContain('Prices unavailable');
-    expect(lastFallback()).not.toMatch(/SOL|\$/);
-    expect(document.querySelector('[data-role="message"]')?.textContent).toBe('CoinGecko rate limit reached');
+    expect(lastFallback()).toContain('CACHED');
+    expect(lastFallback()).not.toContain('SOL');
+    expect(lastFallback()).toContain('BTC  $62,914.00');
+    expect(document.querySelector('[data-role="message"]')?.textContent).toContain('rate limit');
   });
 
   it('rebuilds an existing native glasses page when startup create is rejected', async () => {

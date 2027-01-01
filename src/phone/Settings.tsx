@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PRICE_REFRESH_MINUTES } from '../app';
+import { PRICE_REFRESH_MINUTES, WAVE_REFRESH_MINUTES } from '../app';
 
 interface SettingsProps {
   hasKey: boolean;
@@ -53,8 +53,10 @@ export function Settings({hasKey, notice, onKey, onBack}: SettingsProps) {
     </header>
     <h2>Data source</h2>
     <dl>
-      <div><dt>Provider</dt><dd>CoinGecko Demo</dd></div>
-      <div><dt>Refresh interval</dt><dd>{PRICE_REFRESH_MINUTES} min</dd></div>
+      <div><dt>Provider</dt><dd>CoinGecko</dd></div>
+      <div><dt>Access</dt><dd>{hasKey ? 'Personal Demo key' : 'Public'}</dd></div>
+      <div><dt>Prices</dt><dd>{PRICE_REFRESH_MINUTES} min</dd></div>
+      <div><dt>Market Wave</dt><dd>{WAVE_REFRESH_MINUTES} min</dd></div>
     </dl>
     <form className="key-form" onSubmit={event => {
       event.preventDefault();
@@ -65,8 +67,11 @@ export function Settings({hasKey, notice, onKey, onBack}: SettingsProps) {
     }}>
       <div className="key-label">
         <label htmlFor="coingecko-key">CoinGecko Demo API key</label>
-        <span role="status" className={hasKey ? 'saved' : ''}>{hasKey ? 'Saved' : 'Not set'}</span>
+        <span role="status" className={hasKey ? 'saved' : ''}>{hasKey ? 'Saved' : 'Optional'}</span>
       </div>
+      <p className="key-help">{hasKey
+        ? 'Clear your saved key to switch back to public access.'
+        : 'Public access works without a key. Add a personal key if you often reach the shared limit.'}</p>
       <input key={String(hasKey)} id="coingecko-key" type="password" autoComplete="off" autoCapitalize="none"
         spellCheck={false} name="key" required pattern=".*\S.*" placeholder={hasKey ? 'Paste a replacement key' : 'Paste your key'} />
       <button type="submit">Save key</button>

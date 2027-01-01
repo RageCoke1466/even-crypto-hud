@@ -54,7 +54,8 @@ function secondary(ctx: CanvasRenderingContext2D, quotes: Quote[]) {
 function wave(ctx: CanvasRenderingContext2D, { score, status }: MarketFrame, elapsed: number) {
   const { width, height } = regions.wave;
   if (score === undefined) {
-    print(ctx, status === 'loading' ? 'LOADING' : 'WAVE —', 4, height / 2, 20, width, '#aaa');
+    const label = status === 'loading' ? 'LOADING' : status === 'stale' ? 'CACHED' : 'WAVE —';
+    print(ctx, label, 4, height / 2, 20, width, '#aaa');
     return;
   }
   const phase = wavePhase(elapsed, score);
@@ -105,7 +106,7 @@ function paintPrompt(ctx: CanvasRenderingContext2D, region: Region, prompt: Prom
     promptIcon(ctx, prompt.icon);
     print(ctx, prompt.title, 4, 106, 28, 244);
   } else if (region === 'secondary') {
-    print(ctx, 'ON YOUR PHONE', 4, 24, 18, 232, '#aaa');
+    print(ctx, prompt.context ?? 'ON YOUR PHONE', 4, 24, 18, 232, '#aaa');
     print(ctx, prompt.action, 4, 68, 24, 236);
     print(ctx, prompt.detail, 4, 108, 24, 236);
   } else if (region === 'wave') {

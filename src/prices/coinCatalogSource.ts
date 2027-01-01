@@ -1,12 +1,12 @@
 import type { CoinCatalogEntry } from '../settings/watchlistStore';
-import { buildCoinGeckoDemoUrl } from '../coingecko/auth';
+import { buildCoinGeckoUrl, InvalidKeyError } from '../coingecko/auth';
 
 const COIN_LIST_URL = 'https://api.coingecko.com/api/v3/coins/list';
 
 type FetchFn = typeof fetch;
 
 interface CoinGeckoCoinCatalogSourceOptions {
-  apiKey: string;
+  apiKey?: string | null;
   fetchFn?: FetchFn;
 }
 
@@ -17,19 +17,19 @@ interface CoinGeckoCoinListEntry {
 }
 
 export class CoinGeckoCoinCatalogSource {
-  private readonly apiKey: string;
+  private readonly apiKey?: string | null;
   private readonly fetchFn: FetchFn;
 
   constructor(options: CoinGeckoCoinCatalogSourceOptions) {
-    this.apiKey = options.apiKey;
+    this.apiKey = options.apiKey?.trim();
     this.fetchFn = options.fetchFn ?? fetch.bind(globalThis);
   }
 
   async getCoins(): Promise<CoinCatalogEntry[]> {
-    const response = await this.fetchFn(buildCoinGeckoDemoUrl(COIN_LIST_URL, this.apiKey));
+    const response = await this.fetchFn(buildCoinGeckoUrl(COIN_LIST_URL, this.apiKey));
 
-    if (response.status === 401 || response.status === 403) {
-      throw new Error('CoinGecko API key is invalid');
+    if (this.apiKey && (response.status === 401 || response.status === 403)) {
+      throw new InvalidKeyError();
     }
 
     if (response.status === 429) {

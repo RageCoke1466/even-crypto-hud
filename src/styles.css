@@ -38,8 +38,6 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 }
 .empty-hud { height: 50cqw; display: grid; place-content: center; gap: 3cqw; text-align: center; font-size: 3.7cqw; color: #80dd94 }
 .empty-hud strong { font-size: 5.45cqw; color: #b4ffbf }
-.empty-hud button { padding: 0 16px; background: #173523; color: #a2ffaf; font: 550 14px/1.3 -apple-system, BlinkMacSystemFont, sans-serif }
-.empty-hud button:active:not(:disabled) { background: #245035 }
 .quotes { height: 36.7cqw; padding: 3cqw 6cqw 0; display: grid; grid-template-columns: 1fr 1fr }
 .quotes.solo { grid-template-columns: 1fr; text-align: center }
 .primary, .secondary, .mini { display: flex; flex-direction: column; min-width: 0; justify-content: center }
@@ -73,7 +71,8 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .settings dl div + div { border-top: 1px solid var(--line) }
 .settings dt, .settings > p { color: var(--sub) }
 .settings dd { margin: 0; font-weight: 550; text-align: right }
-.key-label { margin-bottom: 12px }
+.key-label { margin-bottom: 6px }
+.key-help { color: var(--sub); margin-bottom: 14px; line-height: 1.5 }
 .key-label label { font-size: 17px; letter-spacing: -.4px; font-weight: 650 }
 .key-label span { white-space: nowrap; border-radius: 7px; background: var(--soft); color: var(--sub); padding: 4px 8px; font-size: 12px; font-weight: 550 }
 .key-label .saved { background: var(--tint); color: var(--accent) }
@@ -116,6 +115,7 @@ h2 { font-size: 19px; letter-spacing: -.5px }
 .search input { color: var(--ink) }
 .results li { overflow-wrap: anywhere; gap: 12px }
 aside { color: var(--sub); margin-top: 14px; font-size: 12px; overflow-wrap: anywhere }
+aside a { color: inherit }
 aside div { flex-wrap: wrap; gap: 0 10px }
 @media(max-width: 385px) {
   #app { padding-inline: 12px }
