@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRequests, RateLimitError } from './requests';
+import { createRequests, CooldownError } from './requests';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -32,9 +32,9 @@ describe('CoinGecko request queue', () => {
     const quote = requests.getJson('price');
     const queued = requests.getJson('wave');
     await expect(quote).rejects.toMatchObject({ retryAt: Date.now() + 120_000 });
-    await expect(queued).rejects.toBeInstanceOf(RateLimitError);
+    await expect(queued).rejects.toBeInstanceOf(CooldownError);
     await vi.advanceTimersByTimeAsync(119_999);
-    await expect(requests.getJson('catalog')).rejects.toBeInstanceOf(RateLimitError);
+    await expect(requests.getJson('catalog')).rejects.toBeInstanceOf(CooldownError);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(requests.getJson('price')).resolves.toEqual([]);
@@ -76,7 +76,7 @@ describe('CoinGecko request queue', () => {
     const requests = createRequests({ cooldownSlot: 'test-retry-at', spacingMs: 0, fetchFn });
     await expect(requests.getJson('wave')).rejects.toMatchObject({ retryAt: Date.now() + 90_000 });
     await vi.advanceTimersByTimeAsync(89_999);
-    await expect(requests.getJson('price')).rejects.toBeInstanceOf(RateLimitError);
+    await expect(requests.getJson('price')).rejects.toBeInstanceOf(CooldownError);
     await vi.advanceTimersByTimeAsync(1);
     await expect(requests.getJson('price')).resolves.toEqual({});
   });

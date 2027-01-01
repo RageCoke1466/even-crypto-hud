@@ -3,7 +3,7 @@ import { CoinGeckoMarketActivitySource } from '../market/coinGeckoMarketActivity
 import type { MarketActivitySnapshot } from '../market/types';
 import { CoinGeckoCoinCatalogSource } from '../prices/coinCatalogSource';
 import { CoinGeckoPriceSource } from '../prices/coingeckoPriceSource';
-import type { Query } from './requests';
+import type { CooldownError, Query } from './requests';
 
 const WAVE_INTERVAL_MS = WAVE_REFRESH_MINUTES * 60_000;
 
@@ -15,11 +15,12 @@ export interface Access {
 interface FeedOptions {
   access: Access;
   query: Query;
+  getCooldown: () => CooldownError | undefined;
   onWaveExpired: () => void;
   dispose: () => void;
 }
 
-export function createFeed({ access, query, onWaveExpired, dispose: disposeRequests }: FeedOptions) {
+export function createFeed({ access, query, getCooldown, onWaveExpired, dispose: disposeRequests }: FeedOptions) {
   const market = new CoinGeckoMarketActivitySource(query);
   let wave: MarketActivitySnapshot | undefined;
   let nextWaveAt = 0;
@@ -44,6 +45,7 @@ export function createFeed({ access, query, onWaveExpired, dispose: disposeReque
 
   return {
     access,
+    getCooldown,
     prices: new CoinGeckoPriceSource(query),
     catalog: new CoinGeckoCoinCatalogSource(query),
     currentWave() {

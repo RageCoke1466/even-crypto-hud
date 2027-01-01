@@ -535,8 +535,8 @@ describe('phone UI shell', () => {
     expect(lastFallback()).toContain('BTC  $62,914.00');
 
     priceState.holdNextRequest = true;
-    const { RateLimitError } = await import('./coingecko/requests');
-    priceState.nextError = new RateLimitError(Date.now() + 60_000);
+    const { CooldownError } = await import('./coingecko/requests');
+    priceState.nextError = new CooldownError(Date.now() + 60_000);
     await click('[aria-label="Settings"]');
     const apiKeyInput = document.querySelector<HTMLInputElement>('#coingecko-key');
     const form = document.querySelector<HTMLFormElement>('.key-form');
@@ -550,7 +550,7 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     expect(lastFallback()).toContain('CACHED');
     expect(lastFallback()).toContain('BTC  $62,914.00');
-    expect(document.querySelector('[data-role="message"]')?.textContent).toContain('rate limit');
+    expect(document.querySelector('[data-role="cooldown"]')?.textContent).toContain('rate limit');
   });
 
   async function enableG2Images() {
@@ -863,8 +863,8 @@ describe('phone UI shell', () => {
     await flushAsyncWork();
     bridgeState.bridge.textContainerUpgrade.mockClear();
 
-    const { RateLimitError } = await import('./coingecko/requests');
-    priceState.nextError = new RateLimitError(Date.now() + 60_000);
+    const { CooldownError } = await import('./coingecko/requests');
+    priceState.nextError = new CooldownError(Date.now() + 60_000);
     document.querySelector<HTMLButtonElement>('[data-action="edit"]')!.click();
     await flushAsyncWork();
     document
@@ -881,7 +881,7 @@ describe('phone UI shell', () => {
     expect(lastFallback()).toContain('CACHED');
     expect(lastFallback()).not.toContain('SOL');
     expect(lastFallback()).toContain('BTC  $62,914.00');
-    expect(document.querySelector('[data-role="message"]')?.textContent).toContain('rate limit');
+    expect(document.querySelector('[data-role="cooldown"]')?.textContent).toContain('rate limit');
   });
 
   it('rebuilds an existing native glasses page when startup create is rejected', async () => {

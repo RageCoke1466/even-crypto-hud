@@ -8,6 +8,8 @@ import {
 import logo from '../../assets/logo/crypto-hud-logo.png';
 import type { MarketFrame } from '../app';
 import type { Access } from '../coingecko/feed';
+import type { CooldownError } from '../coingecko/requests';
+import { CooldownNotice } from './CooldownNotice';
 import { Settings } from './Settings';
 import { Preview } from './Preview';
 
@@ -16,6 +18,8 @@ interface PhoneProps {
   catalog: CoinCatalogEntry[];
   frame: MarketFrame;
   access: Access;
+  cooldown?: CooldownError;
+  retryingPrices: boolean;
   catalogLoading: boolean;
   onSearch: () => void;
   message: string;
@@ -104,7 +108,7 @@ function Watchlist({watchlist, frame: {page}, catalog, catalogLoading, onSearch,
 
 function Phone(props: PhoneProps) {
   const {frame, access} = props;
-  const failed = frame.status === 'error' || frame.status === 'invalid-key' || frame.status === 'rate-limited';
+  const failed = frame.status === 'error' || frame.status === 'invalid-key';
   const [settings, setSettings] = useState(false);
   const gear = useRef<HTMLButtonElement>(null);
   const wasInSettings = useRef(false);
@@ -115,6 +119,9 @@ function Phone(props: PhoneProps) {
   }, [settings]);
 
   return <>
+    {props.cooldown && <CooldownNotice cooldown={props.cooldown} mode={access.mode}
+      retryingPrices={props.retryingPrices} cachedAt={frame.status === 'stale' ? frame.timestamp : undefined}
+      onSettings={settings ? undefined : () => setSettings(true)} />}
     <Activity mode={settings ? 'hidden' : 'visible'}>
       <div className="watchlist-page">
         <header>
@@ -132,7 +139,7 @@ function Phone(props: PhoneProps) {
           onPage={props.onPage} status={frame.status} />
         <Watchlist {...props} />
         <aside>
-          <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
+          {props.message && <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>}
           {props.notice && <p role="status">{props.notice}</p>}
           <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {access.priceMinutes} min</span>
             <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
@@ -146,5 +153,8 @@ function Phone(props: PhoneProps) {
 
 export function mountPhone(container: HTMLElement) {
   const root = createRoot(container);
-  return (props: PhoneProps) => root.render(<Phone {...props} />);
+  return {
+    render: (props: PhoneProps) => root.render(<Phone {...props} />),
+    unmount: () => root.unmount(),
+  };
 }

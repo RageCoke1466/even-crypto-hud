@@ -25,7 +25,7 @@ describe('market view', () => {
   });
 
   it('keeps only matching cached quotes with their original time and no wave', () => {
-    const failure = { kind: 'rate-limited', message: 'Will retry.' } as const;
+    const failure = { kind: 'cooldown', message: 'Will retry.' } as const;
     const view = buildMarketView({ ...saved, failure });
     expect(view.frame).toMatchObject({ status: 'stale', timestamp: '14:32' });
     expect(view.frame.quotes[0].price).toBe('$67,412.42');
@@ -33,13 +33,13 @@ describe('market view', () => {
     expect(view.message).toContain('14:32');
     expect(view.message).toContain('Will retry.');
     const unknown = [{ id: 'unknown', symbol: 'BTC', name: 'Other' }];
-    expect(buildMarketView({ ...saved, failure, watchlist: unknown }).frame.status).toBe('rate-limited');
+    expect(buildMarketView({ ...saved, failure, watchlist: unknown }).frame.status).toBe('loading');
   });
 
-  it.each(['error', 'rate-limited', 'invalid-key'] as const)('uses a safe %s prompt without cached prices', kind => {
+  it.each(['error', 'cooldown', 'invalid-key'] as const)('keeps %s details off G2 without cached prices', kind => {
     const failure = { kind, message: 'Phone message' };
     const view = buildMarketView({ ...saved, snapshot: null, failure });
-    expect(view.frame.status).toBe(kind);
+    expect(view.frame.status).toBe(kind === 'cooldown' ? 'loading' : kind);
     expect(view.frame.quotes.every(q => q.price === '—' && q.change === '—')).toBe(true);
     expect(view.frame.score).toBeUndefined();
     expect(view.frame.timestamp).toBeUndefined();

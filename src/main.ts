@@ -6,7 +6,7 @@ import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
 import { createDisplay } from './even/marketPage';
 import { createPublicWorkflow } from './coingecko/publicWorkflow';
 import { createDemoWorkflow, InvalidKeyError } from './coingecko/demoWorkflow';
-import { RateLimitError } from './coingecko/requests';
+import { CooldownError } from './coingecko/requests';
 import { createQuoteCache, QUOTE_MAX_AGE_MS } from './prices/quoteCache';
 import type { CryptoWatchlistSnapshot } from './prices/types';
 import {
@@ -40,7 +40,7 @@ if (!root) {
 const keyStore = createBrowserApiKeyStore();
 const watchlistStore = createBrowserWatchlistStore();
 const coinCatalogStore = createBrowserCoinCatalogStore();
-const renderPhone = mountPhone(root);
+const phone = mountPhone(root);
 const quoteCache = createQuoteCache(window.localStorage);
 let activeKey = keyStore.load();
 let feed = selectWorkflow(activeKey);
@@ -56,7 +56,7 @@ let watchlist = watchlistStore.load();
 let catalog = coinCatalogStore.loadAny() ?? DEFAULT_WATCHLIST;
 let page = 0;
 let snapshot: CryptoWatchlistSnapshot | null = null;
-let failure: PriceFailure | undefined;
+let failure: ReturnType<typeof priceFailure> | undefined;
 let notice = '';
 let displayNotice = '';
 let requestVersion = 0;
@@ -83,11 +83,14 @@ function render() {
     snapshot = { ...snapshot, marketActivity: undefined };
   }
   const { frame, message } = buildMarketView({ watchlist, page, snapshot, failure });
-  renderPhone({
+  if (pageClosed) return frame;
+  phone.render({
     watchlist,
     catalog,
     frame,
     access: feed.access,
+    cooldown: failure?.cooldown ?? feed.getCooldown(),
+    retryingPrices: !!failure?.cooldown,
     onSearch: loadCatalog,
     catalogLoading,
     message,
@@ -287,9 +290,9 @@ async function loadCatalog() {
   }
 }
 
-function priceFailure(error: unknown): PriceFailure {
-  if (error instanceof RateLimitError) {
-    return { kind: 'rate-limited', message: 'CoinGecko rate limit reached. Retrying automatically.' };
+function priceFailure(error: unknown): PriceFailure & { cooldown?: CooldownError } {
+  if (error instanceof CooldownError) {
+    return { kind: 'cooldown', message: '', cooldown: error };
   }
   if (error instanceof InvalidKeyError) {
     return { kind: 'invalid-key', message: 'Open Settings to replace your Demo key or clear it for public access.' };
@@ -332,7 +335,7 @@ async function refreshPrice(reset = false) {
     if (pageClosed || version !== requestVersion) return;
     failure = priceFailure(error);
     snapshot = error instanceof InvalidKeyError ? null : quoteCache.load(watchlist, Date.now());
-    if (error instanceof RateLimitError) delay = Math.max(1_000, error.retryAt - Date.now());
+    if (error instanceof CooldownError) delay = Math.max(1_000, error.retryAt - Date.now());
   }
   priceRequest = undefined;
   if (failure?.kind !== 'invalid-key') priceDueAt = Date.now() + delay;
@@ -369,7 +372,12 @@ function onWaveExpired() {
 async function refreshWave(source: typeof feed) {
   const version = requestVersion;
   const marketActivity = await source.fetchWave();
-  if (!marketActivity || pageClosed || source !== feed || version !== requestVersion || !snapshot || failure) return;
+  if (pageClosed || source !== feed) return;
+  if (!marketActivity || version !== requestVersion || !snapshot || failure) {
+    // A Wave-only cooldown still affects search and future quotes. Leave the HUD untouched.
+    if (source.getCooldown()) render();
+    return;
+  }
   snapshot = { ...snapshot, marketActivity };
   await publish();
 }
@@ -497,8 +505,9 @@ void connect();
 window.addEventListener('storage', onStorage);
 window.addEventListener('pageshow', resume);
 window.addEventListener('pagehide', (event) => {
-  if (!event.persisted) {
+  if (!event.persisted && !pageClosed) {
     pageClosed = true;
+    phone.unmount();
     window.removeEventListener('storage', onStorage);
     window.removeEventListener('pageshow', resume);
     window.clearTimeout(priceTimer);

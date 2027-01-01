@@ -294,7 +294,7 @@ describe('G2 market display', () => {
   it('clears all old regions and stops animation when switching to a prompt', async () => {
     const { display, bridge, draw } = setup();
     await display.show(frame);
-    for (const status of ['invalid-key', 'empty', 'error', 'rate-limited'] as const) {
+    for (const status of ['invalid-key', 'empty', 'error', 'loading'] as const) {
       draw.mockClear();
       await display.show({ ...prompt, status });
       await vi.advanceTimersByTimeAsync(1000);

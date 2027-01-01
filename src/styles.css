@@ -31,6 +31,25 @@ h1 { font-size: 21px; letter-spacing: -.7px; display: flex; align-items: center;
 .icon-button { display: grid; place-items: center; color: var(--ink) }
 .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 .gear { margin-right: -9px }
+.cooldown {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2;
+  background: var(--bg); padding-block: 8px 4px;
+}
+.cooldown-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+  border-radius: 13px; border: 1px solid light-dark(#efdaa8, #624c24);
+  background: light-dark(#fff5dc, #352b19); color: light-dark(#704309, #ffdc96);
+}
+.cooldown-bar > svg { flex: none }
+.cooldown-bar strong { font-weight: 650; letter-spacing: -.2px }
+.cooldown-bar p { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 1px; font-size: 12px }
+.cooldown-bar p > span + span { border-left: 1px solid light-dark(#dec48e, #826c3d); padding-left: 8px }
+.cooldown-bar [role=timer] { font-weight: 650 }
+.cooldown-bar button {
+  display: flex; align-items: center; gap: 2px; flex: none; color: inherit;
+  margin: 0 -5px 0 auto; padding-inline: 4px; font-size: 13px; font-weight: 650;
+}
+.cooldown-bar button:active { background: light-dark(#f8e7bd, #493a1f) }
 .optic {
   background: #030e07; color: #a2ffaf; border-radius: 15px;
   aspect-ratio: 2; container-type: inline-size; overflow: hidden;
@@ -122,4 +141,9 @@ aside div { flex-wrap: wrap; gap: 0 10px }
   .asset { gap: 6px }
   .name { display: none }
   .moves { margin-right: -10px }
+}
+@media(max-width: 355px) {
+  .cooldown-bar { gap: 7px; padding-inline: 9px }
+  .cooldown-bar p { flex-direction: column }
+  .cooldown-bar p > span + span { border-left: none; padding-left: 0 }
 }

@@ -6,12 +6,12 @@ import type { WatchlistCoin } from './settings/watchlistStore';
 export const WAVE_REFRESH_MINUTES = 15;
 
 export interface PriceFailure {
-  kind: 'error' | 'rate-limited' | 'invalid-key';
+  kind: 'error' | 'cooldown' | 'invalid-key';
   message: string;
 }
 
 export interface MarketFrame {
-  status: PriceFailure['kind'] | 'empty' | 'loading' | 'ready' | 'stale';
+  status: 'error' | 'invalid-key' | 'empty' | 'loading' | 'ready' | 'stale';
   quotes: Quote[];
   page: number;
   pages: number;
@@ -46,10 +46,12 @@ export function buildMarketView({ watchlist, page, snapshot, failure }: MarketIn
       const timestamp = formatLocalTime(snapshot.updatedAt);
       return {
         frame: { status: 'stale', quotes, page, pages, timestamp },
-        message: failure.message + ' Showing cached prices from ' + timestamp + '.',
+        message: failure.message ? failure.message + ' Showing cached prices from ' + timestamp + '.' : '',
       };
     }
-    return { frame: { status: failure.kind, quotes, page, pages }, message: failure.message };
+    // A throttle is explained on the phone. Keep the usual quote placeholders on G2.
+    const status = failure.kind === 'cooldown' ? 'loading' : failure.kind;
+    return { frame: { status, quotes, page, pages }, message: failure.message };
   }
   if (!snapshot) {
     return {

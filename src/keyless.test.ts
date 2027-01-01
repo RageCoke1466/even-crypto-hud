@@ -17,6 +17,7 @@ const calls = () => fetchFn.mock.calls.map(([input]) => new URL(input));
 const priceCalls = () => calls().filter(url => url.pathname.endsWith('/price'));
 const waveCalls = () => calls().filter(url => url.pathname.endsWith('/global'));
 const preview = () => document.querySelector('[data-role="preview"]')?.textContent;
+const banner = () => document.querySelector('[data-role="cooldown"]');
 async function advance(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);
   await setImmediate();
@@ -164,11 +165,132 @@ it('keeps cached prices and the original time when throttled, blocks repeated re
   expect(preview()).not.toContain('CACHED');
 });
 
+it('keeps the countdown on the phone while G2 retains the last quote and time', async () => {
+  const { text } = await withBridge(async () => '');
+  await advance(5000);
+  const time = document.querySelector('.optic time')!.textContent!;
+  fetchFn.mockResolvedValueOnce(limited());
+  await advance(595_100);
+  expect(banner()).toBe(document.querySelector('#app')!.firstElementChild);
+  expect(banner()?.textContent).toContain('Public API rate limit');
+  expect(banner()?.textContent).toContain(time);
+  expect(banner()?.textContent).toContain('1:30');
+  expect(document.querySelector('aside')?.textContent).not.toContain('rate limit');
+  expect(text.mock.calls.at(-1)?.[0].content).toContain('CACHED ' + time);
+  const writes = text.mock.calls.length;
+  await advance(45_000);
+  expect(banner()?.textContent).toContain('0:45');
+  expect(text).toHaveBeenCalledTimes(writes);
+  expect(priceCalls()).toHaveLength(2);
+  await advance(45_000);
+  expect(banner()).toBeNull();
+  expect(priceCalls()).toHaveLength(3);
+  expect(preview()).not.toContain('CACHED');
+});
+
+it('opens Settings from the public notice and drops it when switching to a working key', async () => {
+  fetchFn.mockResolvedValueOnce(limited());
+  const { text } = await withBridge(async () => '');
+  await advance(100);
+  expect(banner()?.textContent).toContain('Public API rate limit');
+  expect(text.mock.calls.at(-1)?.[0].content).toContain('BTC  —');
+  expect(text.mock.calls.at(-1)?.[0].content).not.toMatch(/limit|retry/i);
+  await click('[data-role="cooldown"] button');
+  expect(document.querySelector('#coingecko-key')).toBeTruthy();
+  expect(banner()?.querySelector('button')).toBeNull();
+  document.querySelector<HTMLInputElement>('#coingecko-key')!.value = 'working';
+  await click('.key-form button[type=submit]');
+  expect(banner()).toBeNull();
+  expect(preview()).toContain('$100.00');
+  await setKey('');
+  expect(banner()?.textContent).toContain('Public API rate limit');
+});
+
+it('keeps the original public deadline when adding a coin after clearing a Demo key', async () => {
+  localStorage.setItem(keySlot, 'demo-example');
+  localStorage.setItem(listSlot, JSON.stringify([{ id: 'bitcoin', name: 'Bitcoin', symbol: 'BTC' }]));
+  await import('./main');
+  await advance(100);
+  expect(banner()).toBeNull();
+  fetchFn.mockResolvedValueOnce(limited());
+  await setKey('');
+  await advance(15_000);
+  const search = document.querySelector<HTMLInputElement>('#coin-search')!;
+  search.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'eth');
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await advance(50);
+  await click('[data-action="add-coin"][data-coin-id="ethereum"]');
+  expect(banner()?.textContent).toContain('1:15');
+  expect(document.querySelectorAll('[data-role="cooldown"]')).toHaveLength(1);
+  expect(preview()).toContain('CACHED');
+  expect(preview()).not.toContain('$19.00');
+  expect(priceKeys()).toEqual(['demo-example', null]);
+  await advance(75_000);
+  expect(banner()).toBeNull();
+  expect(preview()).toContain('$19.00');
+  expect(priceKeys()).toEqual(['demo-example', null, null]);
+});
+
+it('stops the countdown and removes the notification when the phone page closes', async () => {
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  expect(banner()).toBeTruthy();
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+  expect(banner()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('distinguishes Demo throttling from public access across a restart', async () => {
+  localStorage.setItem(keySlot, 'personal-test-key');
+  fetchFn.mockResolvedValueOnce(limited());
+  await import('./main');
+  await advance(100);
+  expect(banner()?.textContent).toContain('Demo key rate limit');
+  expect(banner()?.querySelector('button')).toBeNull();
+  await advance(10_000);
+  await reopen();
+  expect(banner()?.textContent).toContain('1:20');
+  expect(banner()?.textContent).not.toContain('personal-test-key');
+  await setKey('');
+  expect(banner()).toBeNull();
+});
+
+it('reports a temporary 503 cooldown as service downtime, including after reopening', async () => {
+  fetchFn.mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '60' } }));
+  await import('./main');
+  await advance(100);
+  expect(banner()?.textContent).toContain('CoinGecko is busy');
+  await reopen();
+  expect(banner()?.textContent).toContain('CoinGecko is busy');
+  expect(document.body.textContent).not.toMatch(/rate limit/i);
+  expect(banner()?.querySelector('button')).toBeNull();
+  await advance(60_000);
+  expect(banner()).toBeNull();
+});
+
+it('shows search-only limits with a cooldown, without promising an automatic price retry', async () => {
+  localStorage.setItem(listSlot, '[]');
+  await import('./main');
+  await advance(100);
+  fetchFn.mockResolvedValueOnce(limited());
+  document.querySelector<HTMLInputElement>('#coin-search')!.focus();
+  await advance(100);
+  expect(banner()?.textContent).toContain('Public API rate limit');
+  expect(banner()?.textContent).toContain('Try again in');
+  expect(preview()).toContain('Watchlist empty');
+  await advance(90_000);
+  expect(banner()).toBeNull();
+  expect(calls()).toHaveLength(1);
+});
+
 it('waits after a cold-start 429 and accepts a personal Demo key immediately', async () => {
   fetchFn.mockResolvedValueOnce(limited());
   await import('./main');
   await advance(50);
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('Public API rate limit');
   await click('[aria-label="Settings"]');
   document.querySelector<HTMLInputElement>('#coingecko-key')!.value = 'example';
   await click('.key-form button[type=submit]');
@@ -199,7 +321,8 @@ it('stops displaying expired quotes without ignoring a longer cooldown', async (
   expect(preview()).toContain('CACHED');
   await advance(3_000_000);
   expect(preview()).not.toContain('$100.00');
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('rate limit');
   expect(calls()).toHaveLength(5);
 });
 
@@ -233,6 +356,8 @@ it('keeps live prices and suppresses queued work when the wave gets a 429', asyn
   await advance(6_000);
   expect(preview()).toContain('$100.00');
   expect(preview()).toContain('WAVE —');
+  expect(banner()?.textContent).toContain('Public API rate limit');
+  expect(banner()?.textContent).toContain('Try again in');
   expect(calls()).toHaveLength(2);
   const search = document.querySelector<HTMLInputElement>('#coin-search')!;
   search.focus();
@@ -281,11 +406,13 @@ it('does not let a repeated Demo key reset its limit or let a Demo cooldown bloc
   await setKey('example');
   await reopen();
   expect(priceCalls()).toHaveLength(1);
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('rate limit');
   fetchFn.mockResolvedValueOnce(limited());
   await setKey('replacement');
   expect(priceCalls()).toHaveLength(2);
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('rate limit');
   await setKey('');
   expect(preview()).toContain('$100.00');
   expect(priceCalls().map(url => url.searchParams.get('x_cg_demo_api_key'))).toEqual(['example', 'replacement', null]);
@@ -504,7 +631,8 @@ it('discards expired cached quotes before replaying the glasses page after suspe
   await advance(100);
   expect(text.mock.calls.length).toBeGreaterThan(0);
   expect(text.mock.calls.every(([update]) => !update.content.includes('$100.00'))).toBe(true);
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('rate limit');
   expect(priceCalls()).toHaveLength(2);
 });
 
@@ -533,7 +661,8 @@ it('recalculates the remaining cache lifetime when resuming part way through a c
   await advance(100);
   expect(preview()).toContain('CACHED');
   await advance(2 * 60_000);
-  expect(preview()).toContain('RATE LIMITED');
+  expect(preview()).toContain('LOADING');
+  expect(banner()?.textContent).toContain('rate limit');
   expect(priceCalls()).toHaveLength(2);
 });
 

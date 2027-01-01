@@ -32,6 +32,7 @@ export function createDemoWorkflow(apiKey: string, onWaveExpired: () => void) {
   return createFeed({
     access: { mode: 'demo', priceMinutes: 5 },
     query,
+    getCooldown: requests.getCooldown,
     onWaveExpired,
     dispose: requests.dispose,
   });

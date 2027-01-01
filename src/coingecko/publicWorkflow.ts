@@ -11,6 +11,7 @@ export function createPublicWorkflow(onWaveExpired: () => void) {
   return createFeed({
     access: { mode: 'public', priceMinutes: 10 },
     query,
+    getCooldown: requests.getCooldown,
     onWaveExpired,
     dispose: requests.dispose,
   });

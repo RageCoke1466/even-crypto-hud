@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_WATCHLIST } from '../settings/watchlistStore';
 import { createDemoWorkflow, InvalidKeyError } from './demoWorkflow';
 import { createPublicWorkflow } from './publicWorkflow';
-import { HttpError, RateLimitError } from './requests';
+import { HttpError, CooldownError } from './requests';
 
 const fetchFn = vi.fn(async (url: string, _options?: RequestInit) => {
   switch (new URL(url).pathname) {
@@ -72,8 +72,8 @@ describe('CoinGecko workflows', () => {
     const demo = createDemoWorkflow('example', vi.fn());
     const publicFeed = createPublicWorkflow(vi.fn());
     fetchFn.mockResolvedValueOnce(new Response('', { status: 429 }));
-    await expect(demo.catalog.getCoins()).rejects.toBeInstanceOf(RateLimitError);
-    await expect(demo.prices.getPrices(DEFAULT_WATCHLIST)).rejects.toBeInstanceOf(RateLimitError);
+    await expect(demo.catalog.getCoins()).rejects.toBeInstanceOf(CooldownError);
+    await expect(demo.prices.getPrices(DEFAULT_WATCHLIST)).rejects.toBeInstanceOf(CooldownError);
     expect(await demo.fetchWave()).toBeUndefined();
     expect(fetchFn).toHaveBeenCalledTimes(1);
     await expect(publicFeed.prices.getPrices(DEFAULT_WATCHLIST)).resolves.toMatchObject({ provider: 'coingecko' });

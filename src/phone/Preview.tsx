@@ -71,7 +71,7 @@ export function Preview({ quotes, timestamp, page, pages, onPage, score, status 
   const [primary, ...others] = quotes;
   const label = {
     ready: 'WAVE —', loading: 'LOADING', stale: 'CACHED', empty: '',
-    'invalid-key': 'CHECK KEY', 'rate-limited': 'RATE LIMITED', error: 'UNAVAILABLE',
+    'invalid-key': 'CHECK KEY', error: 'UNAVAILABLE',
   }[status];
   return <section aria-label="Glasses preview">
     <div className="optic" data-role="preview">

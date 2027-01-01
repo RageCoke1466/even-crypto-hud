@@ -40,7 +40,6 @@ describe('G2 text fallback', () => {
   });
 
   it.each([
-    ['rate-limited', 'Rate limited', 'Waiting to retry'],
     ['invalid-key', 'Check API key', 'Open Settings'],
     ['empty', 'Watchlist empty', 'Add a coin'],
     ['error', 'Prices unavailable', 'Refresh watchlist'],
