@@ -49,7 +49,7 @@ Keep your key out of screenshots, issues and support messages. If a key is expos
 - **On G2**, scroll down for the next page or up for the previous one. The left side stays fixed while the right side cycles through the other coins in groups of three.
 - **On your phone**, tap a coin marked with a page number to jump to its page or use the arrows below the preview. The pause button stops the wave in the phone preview only.
 - **Market Wave** shows activity across the crypto market. The wave grows taller and moves faster as activity rises. It combines CoinGecko data on trading volume, volatility and trending coins. The app reuses the activity score for up to 15 minutes. If trending data is missing, it uses the other two signals. Check the arrow and percentage beside each coin for price direction.
-- **Last update** shows the local time of the latest price snapshot. Crypto HUD refreshes prices every five minutes while active.
+- **Last update** shows the local time of the latest price snapshot. While active, Crypto HUD refreshes prices every 10 minutes with public access or every 5 minutes with a personal Demo key.
 - **CACHED** marks previously fetched quotes during a temporary outage or rate limit. The app keeps the last successful prices on the phone for up to an hour, preserves the original time and pauses Market Wave. It retries automatically. With no recent quotes, G2 shows a status message instead.
 
 Crypto HUD is read-only. It has no trading or wallet connection. If you add a key, the app saves it on the phone and syncs it with Even storage when available. Open **Settings** to check the data source and refresh interval, replace your key or clear it. The network permission in `app.json` allows requests only to `https://api.coingecko.com`.

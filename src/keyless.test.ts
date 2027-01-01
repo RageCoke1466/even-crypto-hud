@@ -14,6 +14,8 @@ const fetchFn = vi.fn(async (input: string) => {
   }
 });
 const calls = () => fetchFn.mock.calls.map(([input]) => new URL(input));
+const priceCalls = () => calls().filter(url => url.pathname.endsWith('/price'));
+const waveCalls = () => calls().filter(url => url.pathname.endsWith('/global'));
 const preview = () => document.querySelector('[data-role="preview"]')?.textContent;
 async function advance(ms: number) {
   await vi.advanceTimersByTimeAsync(ms);
@@ -55,11 +57,71 @@ it('renders public prices before the wave, reuses activity for 15 minutes and lo
   search.focus();
   await advance(300_000);
   expect(calls().filter(url => url.pathname.endsWith('/list'))).toHaveLength(1);
-  expect(calls().filter(url => url.pathname.endsWith('/price'))).toHaveLength(2);
+  expect(priceCalls()).toHaveLength(1);
+  await advance(300_000);
+  expect(priceCalls()).toHaveLength(2);
   expect(calls()).toHaveLength(6);
-  await advance(600_000);
-  expect(calls().filter(url => url.pathname.endsWith('/global'))).toHaveLength(2);
+  const time = document.querySelector('time')!.textContent;
+  await advance(300_000);
+  expect(waveCalls()).toHaveLength(2);
+  expect(priceCalls()).toHaveLength(2);
+  expect(document.querySelector('time')?.textContent).toBe(time);
+  expect(document.querySelector('[data-role="preview"] svg')).toBeTruthy();
+  await advance(300_000);
+  expect(priceCalls()).toHaveLength(3);
+  expect(waveCalls()).toHaveLength(2);
   expect(calls().every(url => !url.searchParams.has('x_cg_demo_api_key'))).toBe(true);
+});
+
+it('uses six public quote requests and four wave updates in the first hour of continuous viewing', async () => {
+  await import('./main');
+  await advance(60 * 60_000 - 1);
+  expect(priceCalls()).toHaveLength(6);
+  expect(waveCalls()).toHaveLength(4);
+  expect(calls()).toHaveLength(18);
+  expect(document.querySelector('[data-role="preview"] svg')).toBeTruthy();
+});
+
+it('switches the quote schedule and both interval labels when saving and clearing a Demo key', async () => {
+  await import('./main');
+  await advance(5_000);
+  expect(document.querySelector('aside')?.textContent).toContain('10 min');
+  await click('[aria-label="Settings"]');
+  expect(document.querySelector('.settings dl')?.textContent).toContain('Prices10 min');
+  document.querySelector<HTMLInputElement>('#coingecko-key')!.value = 'example';
+  await click('.key-form button[type=submit]');
+  expect(document.querySelector('aside')?.textContent).toContain('5 min');
+  expect(priceCalls()).toHaveLength(2);
+  await advance(299_900);
+  expect(priceCalls()).toHaveLength(2);
+  await advance(200);
+  expect(priceCalls()).toHaveLength(3);
+  await click('[aria-label="Settings"]');
+  expect(document.querySelector('.settings dl')?.textContent).toContain('Prices5 min');
+  await click('[data-action="clear"]');
+  expect(document.querySelector('.settings dl')?.textContent).toContain('Prices10 min');
+  await click('[aria-label="Back to watchlist"]');
+  expect(document.querySelector('aside')?.textContent).toContain('10 min');
+  await advance(599_900);
+  expect(priceCalls()).toHaveLength(4);
+  await advance(200);
+  expect(priceCalls().map(url => url.searchParams.has('x_cg_demo_api_key'))).toEqual([false, true, true, false, false]);
+  expect(waveCalls()).toHaveLength(3);
+});
+
+it('does not postpone a wave refresh when an edit restarts the price timer', async () => {
+  await import('./main');
+  await advance(14 * 60_000);
+  await click('[data-action="edit"]');
+  await click('[aria-label="Remove XRP"]');
+  await advance(65_000);
+  expect(waveCalls()).toHaveLength(2);
+  expect(priceCalls()).toHaveLength(3);
+  await click('[aria-label="Remove SOL"]');
+  await click('[aria-label="Remove ETH"]');
+  await click('[aria-label="Remove BTC"]');
+  await advance(16 * 60_000);
+  expect(waveCalls()).toHaveLength(2);
 });
 
 it('keeps cached prices and the original time when throttled, blocks repeated refresh and recovers automatically', async () => {
@@ -67,7 +129,7 @@ it('keeps cached prices and the original time when throttled, blocks repeated re
   await advance(6_000);
   const timestamp = document.querySelector('time')!.textContent;
   fetchFn.mockResolvedValueOnce(limited());
-  await advance(294_100);
+  await advance(594_100);
   expect(preview()).toContain('CACHED');
   expect(preview()).toContain('$100.00');
   expect(document.querySelector('time')?.textContent).toBe(timestamp);
@@ -112,9 +174,9 @@ it('stops displaying expired quotes without ignoring a longer cooldown', async (
   await import('./main');
   await advance(5000);
   fetchFn.mockResolvedValueOnce(new Response('', {status: 429, headers: {'Retry-After': '7200'}}));
-  await advance(300_000);
+  await advance(600_000);
   expect(preview()).toContain('CACHED');
-  await advance(3_300_000);
+  await advance(3_000_000);
   expect(preview()).not.toContain('$100.00');
   expect(preview()).toContain('RATE LIMITED');
   expect(calls()).toHaveLength(5);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PRICE_REFRESH_MINUTES, WAVE_REFRESH_MINUTES } from '../app';
+import { priceRefreshMinutes, WAVE_REFRESH_MINUTES } from '../app';
 
 interface SettingsProps {
   hasKey: boolean;
@@ -55,7 +55,7 @@ export function Settings({hasKey, notice, onKey, onBack}: SettingsProps) {
     <dl>
       <div><dt>Provider</dt><dd>CoinGecko</dd></div>
       <div><dt>Access</dt><dd>{hasKey ? 'Personal Demo key' : 'Public'}</dd></div>
-      <div><dt>Prices</dt><dd>{PRICE_REFRESH_MINUTES} min</dd></div>
+      <div><dt>Prices</dt><dd>{priceRefreshMinutes(hasKey)} min</dd></div>
       <div><dt>Market Wave</dt><dd>{WAVE_REFRESH_MINUTES} min</dd></div>
     </dl>
     <form className="key-form" onSubmit={event => {

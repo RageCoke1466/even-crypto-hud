@@ -6,7 +6,7 @@ import {
   type CoinCatalogEntry, type WatchlistCoin, type WatchlistEdit,
 } from '../settings/watchlistStore';
 import logo from '../../assets/logo/crypto-hud-logo.png';
-import { PRICE_REFRESH_MINUTES, type MarketFrame } from '../app';
+import { priceRefreshMinutes, type MarketFrame } from '../app';
 import { Settings } from './Settings';
 import { Preview } from './Preview';
 
@@ -133,7 +133,7 @@ function Phone(props: PhoneProps) {
         <aside>
           <p role="status" data-role="message" className={failed ? 'error' : ''}>{props.message}</p>
           {props.notice && <p role="status">{props.notice}</p>}
-          <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {PRICE_REFRESH_MINUTES} min</span>
+          <div><span>Powered by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a> · {priceRefreshMinutes(hasKey)} min</span>
             <button data-action="refresh-watchlist" onClick={props.onRefresh}>Refresh watchlist</button>
           </div>
         </aside>

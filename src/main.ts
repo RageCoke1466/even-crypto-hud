@@ -1,7 +1,7 @@
 import './styles.css';
 import { mountPhone } from './phone/Phone';
 import { OsEventTypeList, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
-import { buildMarketView, PRICE_REFRESH_MINUTES, type PriceFailure } from './app';
+import { buildMarketView, type PriceFailure } from './app';
 import { connectEvenBridge, hasEvenHostBridge } from './even/bridge';
 import { createDisplay } from './even/marketPage';
 import { createFeed } from './coingecko/feed';
@@ -29,8 +29,6 @@ import {
   normalizeWatchlistPageIndex,
   type WatchlistPageDirection,
 } from './settings/watchlistPaging';
-
-const REFRESH_INTERVAL_MS = PRICE_REFRESH_MINUTES * 60 * 1000;
 
 const root = document.querySelector<HTMLElement>('#app');
 
@@ -123,7 +121,7 @@ function resetFeed() {
 }
 
 function currentFeed() {
-  return feed ??= createFeed(keyStore.load());
+  return feed ??= createFeed(keyStore.load(), onWaveExpired);
 }
 
 function changeKey(key: string) {
@@ -278,7 +276,7 @@ async function refreshPrice(reset = false) {
   pricePending = true;
   if (!snapshot) void publish();
   const source = currentFeed();
-  let delay = REFRESH_INTERVAL_MS;
+  let delay = source.priceIntervalMs;
   try {
     const prices = await source.prices.getPrices(watchlist);
     if (pageClosed || version !== requestVersion) return;
@@ -306,9 +304,21 @@ async function refreshPrice(reset = false) {
   }
   // Publish prices immediately. Wave data is independent of this watchlist.
   void publish();
-  if (failure || !snapshot || snapshot.marketActivity) return;
+  if (!failure && snapshot && !snapshot.marketActivity) await refreshWave(source);
+}
+
+function onWaveExpired() {
+  if (pageClosed || !feed || failure || !snapshot?.marketActivity) return;
+  snapshot = { ...snapshot, marketActivity: undefined };
+  void publish();
+  // An in-flight quote will start the wave after publishing the new prices.
+  if (!pricePending) void refreshWave(feed);
+}
+
+async function refreshWave(source: ReturnType<typeof createFeed>) {
+  const version = requestVersion;
   const marketActivity = await source.fetchWave();
-  if (!marketActivity || pageClosed || version !== requestVersion) return;
+  if (!marketActivity || pageClosed || source !== feed || version !== requestVersion || !snapshot || failure) return;
   snapshot = { ...snapshot, marketActivity };
   await publish();
 }
